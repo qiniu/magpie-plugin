@@ -1,6 +1,6 @@
 {
   "name": "opencode-qiniu-auth",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Qiniu model provider plugin for Magpie and OpenCode with API-key sign-in and dynamic model catalog discovery.",
   "type": "module",
   "main": "./index.mjs",

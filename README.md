@@ -99,7 +99,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` 会依次执行 TypeScript 严格类型检查和全部单元测试。插件直接运行 TypeScript 源码，不需要构建；Magpie 会通过 Bun 加载 `index.ts`。每次 Push 和 Pull Request 都会由 GitHub Actions 自动执行相同检查。
+`npm run check` 会依次执行 ESLint 推荐规则检查、TypeScript 严格类型检查和全部单元测试。插件直接运行 TypeScript 源码，不需要构建；Magpie 会通过 Bun 加载 `index.ts`。每次 Push 和 Pull Request 都会由 GitHub Actions 自动执行相同检查。
 
 ## License
 

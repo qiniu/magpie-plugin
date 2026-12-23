@@ -1,7 +1,7 @@
 {
   "name": "opencode-qiniu-auth",
-  "version": "0.2.1",
-  "description": "Qiniu model provider plugin for Magpie and OpenCode with API-key sign-in and dynamic model catalog discovery.",
+  "version": "0.3.0",
+  "description": "Qiniu model provider plugin for Magpie and OpenCode.",
   "type": "module",
   "main": "./index.mjs",
   "files": [
@@ -37,8 +37,8 @@
     "name": "七牛云",
     "icon": "https://static.qiniu.com/favicon.ico",
     "summary": {
-      "zh": "七牛云模型供应商：API Key 登录、动态模型目录和模型能力映射。",
-      "en": "Qiniu model provider for Magpie with API-key sign-in, live model catalog discovery, and capability mapping."
+      "zh": "七牛云模型供应商：API Key 登录与动态模型目录。",
+      "en": "Qiniu model provider for Magpie with API-key sign-in and dynamic model discovery."
     }
   }
 }

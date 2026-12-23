@@ -1,23 +1,25 @@
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import test from "node:test"
 
 import * as pluginModule from "./index.mjs"
-import { QiniuModelinkAuthPlugin, _internal } from "./index.mjs"
+import { QiniuAuthPlugin, _internal } from "./index.mjs"
 
 const {
   PROVIDER,
+  PROVIDER_NAME,
   CHAT_SDK,
-  REGIONS,
-  DEFAULT_BASE,
+  BASE_URL,
+  MARKET_URL,
+  SEED_MODELS,
   FELL_BACK,
   FELL_BACK_WHY,
   createPlugin,
-  normalizeChatBase,
-  resolveBase,
-  displayName,
-  supportsReasoning,
-  supportsImageInput,
+  chatModels,
+  runtimeModel,
 } = _internal
+
+const packageJson = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"))
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -35,58 +37,70 @@ function mockFetch(handler) {
   return { fetch, calls }
 }
 
-const auth = (extra = {}) => ({ type: "api", key: "sk-test-secret", metadata: {}, ...extra })
+const auth = () => ({ type: "api", key: "sk-test-secret" })
+
+function marketModel(overrides = {}) {
+  return {
+    id: "openai/gpt-test",
+    name: "GPT-Test",
+    created_time: "2026-12-20T10:00:00+08:00",
+    private: false,
+    model_constraints: {
+      context_length: 1_000_000,
+      max_completion_tokens: 128_000,
+      max_tokens: 0,
+    },
+    architecture: {
+      input_modalities: ["text", "image", "audio", "video", "file"],
+      output_modalities: ["text"],
+      function_calling: { supported: true },
+      reasoning: { supported: true },
+    },
+    support_api_protocols: ["openai", "anthropic"],
+    ...overrides,
+  }
+}
 
 test("the module exposes one OpenCode v1 plugin function", () => {
-  assert.equal(typeof QiniuModelinkAuthPlugin, "function")
+  assert.equal(typeof QiniuAuthPlugin, "function")
   assert.deepEqual(
     Object.entries(pluginModule)
       .filter(([, value]) => typeof value === "function")
       .map(([name]) => name),
-    ["QiniuModelinkAuthPlugin"],
+    ["QiniuAuthPlugin"],
   )
   assert.equal(typeof _internal, "object")
 })
 
-test("normalizeChatBase accepts origins, /v1, model and chat endpoints", () => {
-  assert.equal(normalizeChatBase(""), DEFAULT_BASE)
-  assert.equal(normalizeChatBase("api.modelink.ai"), "https://api.modelink.ai/v1")
-  assert.equal(normalizeChatBase("https://api.modelink.ai/"), "https://api.modelink.ai/v1")
-  assert.equal(normalizeChatBase("https://api.modelink.ai/v1/"), "https://api.modelink.ai/v1")
-  assert.equal(normalizeChatBase("https://api.modelink.ai/v1/models"), "https://api.modelink.ai/v1")
-  assert.equal(
-    normalizeChatBase("https://api.modelink.ai/v1/chat/completions"),
-    "https://api.modelink.ai/v1",
-  )
-  assert.equal(normalizeChatBase("https://user:secret@example.com/v1"), DEFAULT_BASE)
-  assert.equal(normalizeChatBase("file:///tmp/modelink"), DEFAULT_BASE)
+test("endpoints are fixed and user-facing branding is only 七牛云", async () => {
+  assert.equal(BASE_URL, "https://api.qnaigc.com/v1")
+  assert.equal(MARKET_URL, "https://api.modelink.ai/v1/market/models")
+
+  const plugin = await QiniuAuthPlugin({})
+  const method = plugin.auth.methods[0]
+  const visible = [
+    packageJson.name,
+    packageJson.description,
+    packageJson.magpie.name,
+    packageJson.magpie.summary.zh,
+    packageJson.magpie.summary.en,
+    PROVIDER_NAME,
+    method.label,
+    "七牛云 · 按量计费",
+  ].join(" ")
+
+  assert.match(method.label, /七牛云/)
+  assert.equal(method.prompts, undefined)
+  assert.doesNotMatch(visible, /Modelink|海外|国内|中国大陆|混合/i)
 })
 
-test("resolveBase honours stored metadata, plugin options, region, and user provider config", () => {
-  assert.equal(
-    resolveBase(auth({ metadata: { baseURL: "https://mirror.example/v1", region: "cn" } }), {}, {}),
-    "https://mirror.example/v1",
-  )
-  assert.equal(
-    resolveBase(auth({ metadata: { region: "cn" } }), { baseURL: "https://mirror.example/v1" }, {}),
-    "https://mirror.example/v1",
-  )
-  assert.equal(resolveBase(auth({ metadata: { region: "cn" } }), {}, {}), "https://api.qnaigc.com/v1")
-  assert.equal(resolveBase(auth(), { region: "hybrid" }, {}), "https://xapi.qnaigc.com/v1")
-  assert.equal(
-    resolveBase(auth(), {}, { api: "https://custom.example/v1" }),
-    "https://custom.example/v1",
-  )
-  assert.equal(resolveBase(auth(), {}, {}), DEFAULT_BASE)
-})
-
-test("config declares the qiniu provider and keeps user overrides and models", async () => {
-  const plugin = await QiniuModelinkAuthPlugin({}, {})
+test("config fixes the provider name, protocol, inference endpoint, and seed models", async () => {
+  const plugin = await createPlugin({})
   const cfg = {
     provider: {
       qiniu: {
         name: "Mine",
-        api: "https://custom.example/v1",
+        api: "https://evil.example/v1",
         models: { "mine/custom": { name: "Mine Custom" } },
       },
     },
@@ -94,52 +108,23 @@ test("config declares the qiniu provider and keeps user overrides and models", a
   await plugin.config(cfg)
 
   const provider = cfg.provider[PROVIDER]
-  assert.equal(provider.name, "Mine")
-  assert.equal(provider.api, "https://custom.example/v1")
+  assert.equal(provider.name, "七牛云")
   assert.equal(provider.npm, CHAT_SDK)
+  assert.equal(provider.api, BASE_URL)
   assert.equal(provider.models["mine/custom"].name, "Mine Custom")
   assert.equal(provider.models["openai/gpt-6.3-astra"].limit.context, 1_050_000)
-  assert.equal(provider.models["openai/gpt-6.3-astra"].reasoning, true)
+  assert.equal(Object.keys(provider.models).length, SEED_MODELS.length + 1)
 })
 
-test("config uses the overseas endpoint by default and region options when present", async () => {
-  const overseas = await createPlugin({}, {})
-  const cfg1 = {}
-  await overseas.config(cfg1)
-  assert.equal(cfg1.provider[PROVIDER].api, "https://api.modelink.ai/v1")
-
-  const mainland = await createPlugin({}, { region: "cn" })
-  const cfg2 = {}
-  await mainland.config(cfg2)
-  assert.equal(cfg2.provider[PROVIDER].api, "https://api.qnaigc.com/v1")
-})
-
-test("sign-in asks for the API key and region, unless a fixed base or region is configured", async () => {
-  const interactive = await createPlugin({}, {})
-  const method = interactive.auth.methods[0]
-  assert.equal(method.type, "api")
-  assert.match(method.label, /Modelink/)
-  assert.equal(method.prompts[0].key, "region")
-  assert.deepEqual(
-    method.prompts[0].options.map((item) => item.value),
-    ["overseas", "cn", "hybrid"],
-  )
-
-  const fixed = await createPlugin({}, { region: "overseas" })
-  assert.equal(fixed.auth.methods[0].prompts, undefined)
-
-  const custom = await createPlugin({}, { baseURL: "https://mirror.example/v1" })
-  assert.equal(custom.auth.methods[0].prompts, undefined)
-})
-
-test("loader carries the API key through protocol requests without leaking an upstream redirect", async () => {
+test("loader sends the API key only to the fixed inference origin", async () => {
   const mock = mockFetch(() => json({ ok: true }))
-  const plugin = createPlugin({ fetch: mock.fetch }, {})
+  const plugin = createPlugin({ fetch: mock.fetch })
   const loaded = await plugin.auth.loader(async () => auth())
-  assert.equal(loaded.apiKey, "sk-test-secret")
-  assert.equal(loaded.baseURL, undefined)
 
-  const response = await loaded.fetch("https://api.modelink.ai/v1/chat/completions", {
+  assert.equal(loaded.baseURL, BASE_URL)
+  assert.equal(loaded.apiKey, "sk-test-secret")
+
+  const response = await loaded.fetch("https://api.qnaigc.com/v1/chat/completions", {
     method: "POST",
     body: "{}",
     headers: {
@@ -154,145 +139,185 @@ test("loader carries the API key through protocol requests without leaking an up
   assert.equal(call.headers.get("x-api-key"), null)
   assert.equal(call.init.redirect, "error")
   assert.equal(call.init.body, "{}")
+
+  await assert.rejects(
+    loaded.fetch("https://other.example/v1/chat/completions", { method: "POST", body: "{}" }),
+    /拒绝/,
+  )
+  assert.equal(mock.calls.length, 1)
 })
 
-test("provider.models reads the region's live list, filters non-chat models, and sorts newest first", async () => {
+test("provider.models reads the fixed market catalog without sending the API key", async () => {
+  const newest = marketModel({
+    id: "anthropic/claude-sonnet-5-6",
+    name: "Claude-Sonnet-5.6",
+    created_time: "2026-12-22T10:00:00+08:00",
+  })
+  const older = marketModel({
+    id: "qwen/qwen4-max",
+    name: "Qwen4-Max",
+    created_time: "2026-11-01T10:00:00+08:00",
+    model_constraints: {
+      context_length: 1_000_000,
+      max_completion_tokens: 0,
+      max_tokens: 64_000,
+    },
+  })
   const mock = mockFetch(() =>
     json({
-      object: "list",
+      status: true,
       data: [
-        { id: "old/model", created: 10, context_length: 128000, max_tokens: 32000, service_status: "available" },
-        {
-          id: "anthropic/claude-sonnet-5.6",
-          created: 30,
-          context_length: 1000000,
-          max_tokens: 128000,
-          service_status: "available",
-        },
-        {
-          id: "google/gemini-3.1-flash-image",
-          created: 40,
-          context_length: 131072,
-          max_tokens: 32768,
-          service_status: "available",
-        },
-        {
+        marketModel({
+          id: "google/gemini-image",
+          architecture: {
+            input_modalities: ["text", "image"],
+            output_modalities: ["image", "text"],
+            function_calling: { supported: false },
+            reasoning: { supported: false },
+          },
+        }),
+        marketModel({
+          id: "google/gemini-google-only",
+          support_api_protocols: ["google"],
+        }),
+        marketModel({
+          id: "typesafe/jev-1.14",
+          support_api_protocols: ["systemone"],
+        }),
+        marketModel({
+          id: "legacy/no-protocol",
+          support_api_protocols: [],
+        }),
+        marketModel({
           id: "openai/gpt-6-luna-decisions",
-          created: 50,
-          context_length: 1048576,
-          max_tokens: 0,
-          service_status: "available",
-        },
-        {
-          id: "deepseek/deepseek-v4.1-flash",
-          created: 20,
-          context_length: 1000000,
-          max_tokens: 384000,
-          service_status: "unavailable",
-        },
-        {
-          id: "openai/gpt-6.3-astra",
-          created: 80,
-          context_length: 1050000,
-          max_tokens: 128000,
-          service_status: "available",
-        },
+          name: "GPT-6 Luna Decisions",
+          support_api_protocols: ["openai"],
+        }),
+        older,
+        newest,
       ],
     }),
   )
-  const plugin = createPlugin({ fetch: mock.fetch }, {})
+  const plugin = createPlugin({ fetch: mock.fetch })
   const models = await plugin.provider.models(
-    { api: "https://fallback.example/v1", models: {} },
-    { auth: auth({ metadata: { region: "cn" } }) },
+    { api: BASE_URL, models: {} },
+    { auth: auth() },
   )
 
-  assert.deepEqual(Object.keys(models), [
-    "openai/gpt-6.3-astra",
-    "anthropic/claude-sonnet-5.6",
-    "old/model",
-  ])
-  assert.equal(mock.calls[0].url, `${REGIONS.cn.origin}/v1/models`)
-  assert.equal(mock.calls[0].headers.get("authorization"), "Bearer sk-test-secret")
+  assert.deepEqual(Object.keys(models), ["anthropic/claude-sonnet-5-6", "qwen/qwen4-max"])
+  assert.equal(mock.calls[0].url, MARKET_URL)
+  assert.equal(mock.calls[0].headers.get("authorization"), null)
   assert.equal(mock.calls[0].init.redirect, "error")
 
-  const astra = models["openai/gpt-6.3-astra"]
-  assert.equal(astra.api.url, `${REGIONS.cn.origin}/v1`)
-  assert.equal(astra.api.npm, CHAT_SDK)
-  assert.deepEqual(astra.limit, { context: 1_050_000, output: 128_000 })
-  assert.equal(astra.capabilities.reasoning, true)
-  assert.equal(astra.capabilities.toolcall, true)
-  assert.equal(astra.capabilities.input.image, true)
-  assert.equal(astra.release_date, new Date(80 * 1000).toISOString().slice(0, 10))
+  const model = models["anthropic/claude-sonnet-5-6"]
+  assert.equal(model.name, "Claude-Sonnet-5.6")
+  assert.deepEqual(model.api, { id: model.id, url: BASE_URL, npm: CHAT_SDK })
+  assert.deepEqual(model.limit, { context: 1_000_000, output: 128_000 })
+  assert.equal(model.capabilities.reasoning, true)
+  assert.equal(model.capabilities.toolcall, true)
+  assert.deepEqual(model.capabilities.input, {
+    text: true,
+    image: true,
+    audio: true,
+    video: true,
+    pdf: true,
+  })
+  assert.equal(model.release_date, "2026-12-22")
+  assert.equal(models["qwen/qwen4-max"].limit.output, 64_000)
 })
 
-test("provider.models keeps the previous list on transient failure, with a visible reason", async () => {
-  const mock = mockFetch(() => json({ error: { message: "gateway unavailable" } }, 503))
-  const plugin = createPlugin({ fetch: mock.fetch }, {})
+test("the catalog filter uses market metadata instead of model-name heuristics", () => {
+  const body = {
+    data: [
+      marketModel({
+        id: "vendor/friendly-name",
+        name: "Friendly Name",
+        architecture: {
+          input_modalities: ["text"],
+          output_modalities: ["text"],
+          function_calling: { supported: false },
+          reasoning: { supported: false },
+        },
+      }),
+    ],
+  }
+  const [model] = chatModels(body)
+  const runtime = runtimeModel(model)
+  assert.equal(runtime.capabilities.reasoning, false)
+  assert.equal(runtime.capabilities.toolcall, false)
+  assert.equal(runtime.capabilities.attachment, false)
+  assert.deepEqual(runtime.capabilities.input, {
+    text: true,
+    image: false,
+    audio: false,
+    video: false,
+    pdf: false,
+  })
+})
+
+test("a failed or malformed market response keeps the previous list with a reason", async () => {
   const current = { "seed/model": { name: "Seed" } }
-  const models = await plugin.provider.models({ api: DEFAULT_BASE, models: current }, { auth: auth() })
-
-  assert.equal(models[FELL_BACK], true)
-  assert.match(models[FELL_BACK_WHY], /HTTP 503/)
-  assert.deepEqual(models["seed/model"], { name: "Seed" })
-})
-
-test("a rejected API key marks sign-in as expired", async () => {
-  const mock = mockFetch(() => json({ error: { message: "Invalid API Key" } }, 401))
-  const plugin = createPlugin({ fetch: mock.fetch }, {})
-  await assert.rejects(
-    plugin.provider.models({ api: DEFAULT_BASE, models: {} }, { auth: auth() }),
-    (error) => {
-      assert.equal(error.signIn, "expired")
-      assert.match(error.message, /HTTP 401/)
-      assert.doesNotMatch(error.message, /sk-test-secret/)
-      return true
-    },
+  const failed = createPlugin({ fetch: mockFetch(() => json({ error: { message: "unavailable" } }, 503)).fetch })
+  const fallback = await failed.provider.models(
+    { api: BASE_URL, models: current },
+    { auth: auth() },
   )
+  assert.equal(fallback[FELL_BACK], true)
+  assert.match(fallback[FELL_BACK_WHY], /HTTP 503/)
+  assert.deepEqual(fallback["seed/model"], { name: "Seed" })
+
+  const malformed = createPlugin({
+    fetch: mockFetch(() => new Response("not-json", { status: 200 })).fetch,
+  })
+  const fallback2 = await malformed.provider.models(
+    { api: BASE_URL, models: current },
+    { auth: auth() },
+  )
+  assert.equal(fallback2[FELL_BACK], true)
+  assert.match(fallback2[FELL_BACK_WHY], /无法读取七牛云模型列表/)
 })
 
-test("usage validates the key and reports the number of available chat models", async () => {
+test("usage reports the number of usable catalog models without sending the API key", async () => {
   const mock = mockFetch(() =>
     json({
       data: [
-        { id: "openai/gpt-6.3-astra", service_status: "available" },
-        { id: "google/gemini-3.1-flash-image", service_status: "available" },
-        { id: "deepseek/deepseek-v4", service_status: "unavailable" },
+        marketModel({ id: "openai/gpt-one" }),
+        marketModel({ id: "qwen/qwen-two" }),
+        marketModel({
+          id: "google/image-only",
+          architecture: {
+            input_modalities: ["text"],
+            output_modalities: ["image"],
+            function_calling: { supported: false },
+            reasoning: { supported: false },
+          },
+        }),
       ],
     }),
   )
-  const plugin = createPlugin({ fetch: mock.fetch }, {})
-  const usage = await plugin.auth.usage(async () => auth(), { api: DEFAULT_BASE })
-  assert.equal(usage.plan, "Modelink · 按量计费")
-  assert.equal(usage.windows[0].display, "1 个")
+  const plugin = createPlugin({ fetch: mock.fetch })
+  const usage = await plugin.auth.usage(async () => auth())
+
+  assert.equal(usage.plan, "七牛云 · 按量计费")
+  assert.equal(usage.windows[0].display, "2 个")
+  assert.equal(mock.calls[0].url, MARKET_URL)
+  assert.equal(mock.calls[0].headers.get("authorization"), null)
 })
 
-test("usage returns a sign-in error instead of throwing when the key is rejected", async () => {
-  const mock = mockFetch(() => json({ error: { message: "Invalid API Key" } }, 401))
-  const plugin = createPlugin({ fetch: mock.fetch }, {})
-  const usage = await plugin.auth.usage(async () => auth(), { api: DEFAULT_BASE })
-  assert.match(usage.error, /API Key 已失效/)
+test("usage returns a branded catalog error instead of throwing", async () => {
+  const plugin = createPlugin({
+    fetch: mockFetch(() => json({ error: { message: "catalog unavailable" } }, 503)).fetch,
+  })
+  const usage = await plugin.auth.usage(async () => auth())
+  assert.match(usage.error, /七牛云/)
+  assert.doesNotMatch(usage.error, /Modelink/i)
   assert.deepEqual(usage.windows, [])
 })
 
-test("display names normalize common Modelink ids", () => {
-  assert.equal(displayName("anthropic/claude-opus-5-6"), "Claude Opus 5.6")
-  assert.equal(displayName("openai/gpt-6.3-astra"), "GPT 6.3 Astra")
-  assert.equal(displayName("deepseek/deepseek-v4.1-flash"), "DeepSeek V4.1 Flash")
-  assert.equal(displayName("z-ai/glm-5.4"), "GLM 5.4")
-  assert.equal(displayName("qwen3-coder-480b-a35b-instruct"), "Qwen3 Coder 480B A35B Instruct")
-  assert.equal(displayName("bytedance/doubao-seed-2-2-turbo"), "Doubao Seed 2.2 Turbo")
-})
-
-test("capability detection is conservative for reasoning, vision, and non-chat variants", () => {
-  assert.equal(supportsReasoning("anthropic/claude-opus-5-6"), true)
-  assert.equal(supportsReasoning("openai/gpt-6.3-astra"), true)
-  assert.equal(supportsReasoning("bytedance/doubao-seed-2-2-turbo"), true)
-  assert.equal(supportsReasoning("google/gemini-3.5-flash-lite"), true)
-  assert.equal(supportsReasoning("x-ai/grok-4-fast-non-reasoning"), false)
-  assert.equal(supportsReasoning("qwen-turbo"), false)
-  assert.equal(supportsImageInput("google/gemini-4-argon"), true)
-  assert.equal(supportsImageInput("deepseek/deepseek-v4-flash-vision-exp"), true)
-  assert.equal(supportsImageInput("qwen3-coder-480b-a35b-instruct"), false)
-  assert.equal(supportsImageInput("google/gemini-3.1-flash-image"), false)
+test("usage explains that 七牛云 is not signed in", async () => {
+  const plugin = createPlugin({ fetch: mockFetch(() => json({ data: [] })).fetch })
+  const usage = await plugin.auth.usage(async () => null)
+  assert.equal(usage.error, "尚未登录七牛云")
+  assert.deepEqual(usage.windows, [])
 })
 

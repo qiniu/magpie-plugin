@@ -1,7 +1,7 @@
 {
-  "name": "opencode-qiniu-modelink-auth",
-  "version": "0.1.0",
-  "description": "Qiniu Modelink provider plugin for Magpie and OpenCode with region selection, live model discovery, and API-key sign-in.",
+  "name": "opencode-qiniu-auth",
+  "version": "0.2.0",
+  "description": "Qiniu model provider plugin for Magpie and OpenCode with API-key sign-in and dynamic model catalog discovery.",
   "type": "module",
   "main": "./index.mjs",
   "files": [
@@ -15,7 +15,6 @@
     "magpie",
     "magpie-plugin",
     "qiniu",
-    "modelink",
     "qiniu-ai"
   ],
   "license": "MIT",
@@ -35,11 +34,11 @@
     "node": ">=20"
   },
   "magpie": {
-    "name": "七牛云 Modelink",
-    "icon": "https://modelink.ai/favicon.ico",
+    "name": "七牛云",
+    "icon": "https://static.qiniu.com/favicon.ico",
     "summary": {
-      "zh": "七牛云 Modelink 模型供应商：API Key 登录、海外/中国大陆/混合接入点、动态模型列表和模型能力映射。",
-      "en": "Qiniu Modelink provider for Magpie: API-key sign-in, overseas/mainland/hybrid endpoints, live model discovery, and model capability mapping."
+      "zh": "七牛云模型供应商：API Key 登录、动态模型目录和模型能力映射。",
+      "en": "Qiniu model provider for Magpie with API-key sign-in, live model catalog discovery, and capability mapping."
     }
   }
 }

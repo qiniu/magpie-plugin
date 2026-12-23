@@ -1,11 +1,12 @@
 {
   "name": "opencode-qiniu-auth",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Qiniu model provider plugin for Magpie and OpenCode.",
   "type": "module",
-  "main": "./index.mjs",
+  "main": "./index.ts",
   "files": [
-    "index.mjs",
+    "index.ts",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -27,8 +28,13 @@
     "url": "https://github.com/qiniu/magpie-plugin/issues"
   },
   "scripts": {
-    "test": "node --test",
-    "check": "node --check index.mjs && node --test"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test index.test.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=20"

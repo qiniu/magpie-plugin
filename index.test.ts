@@ -2,31 +2,43 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import test from "node:test"
 
-import * as pluginModule from "./index.mjs"
-import { QiniuAuthPlugin, _internal } from "./index.mjs"
+import * as pluginModule from "./index.ts"
+import { QiniuAuthPlugin, _internal } from "./index.ts"
+import type { MarketModel, PluginConfig } from "./src/types.ts"
 
-const { PROVIDER, CHAT_SDK, BASE_URL, MARKET_URL, createPlugin, catalogEntries, runtimeModel } = _internal
-const packageJson = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"))
+const {
+  PROVIDER,
+  CHAT_SDK,
+  BASE_URL,
+  MARKET_URL,
+  createPlugin,
+  catalogEntries,
+  runtimeModel,
+} = _internal
+const packageJson = JSON.parse(
+  fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+)
 
-function json(body, status = 200) {
+function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   })
 }
 
-function mockFetch(handler) {
-  const calls = []
-  const fetch = async (input, init = {}) => {
-    calls.push({ url: String(input), init, headers: new Headers(init.headers) })
-    return handler(String(input), init)
+function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+  const calls: Array<{ url: string; init: RequestInit; headers: Headers }> = []
+  const fetch = async (input: unknown, init: RequestInit = {}) => {
+    const url = typeof input === "string" ? input : String(input)
+    calls.push({ url, init, headers: new Headers(init.headers) })
+    return handler(url, init)
   }
   return { fetch, calls }
 }
 
 const auth = () => ({ type: "api", key: "sk-test-secret" })
 
-function marketModel(overrides = {}) {
+function marketModel(overrides: Partial<MarketModel> = {}): MarketModel {
   return {
     id: "openai/gpt-test",
     name: "GPT-Test",
@@ -46,7 +58,7 @@ function marketModel(overrides = {}) {
   }
 }
 
-test("the module exposes one OpenCode v1 plugin function", () => {
+test("the module exposes one plugin function", () => {
   assert.equal(typeof QiniuAuthPlugin, "function")
   assert.deepEqual(
     Object.entries(pluginModule)
@@ -63,12 +75,12 @@ test("branding and endpoints stay fixed", async () => {
   assert.equal(packageJson.magpie.name, "七牛云")
   assert.equal(plugin.auth.provider, PROVIDER)
   assert.equal(plugin.auth.methods[0].label, "七牛云 API Key")
-  assert.equal(plugin.auth.methods[0].prompts, undefined)
+  assert.equal("prompts" in plugin.auth.methods[0], false)
 })
 
 test("config has no built-in models and enforces the fixed provider settings", async () => {
   const plugin = createPlugin({})
-  const cfg = {
+  const cfg: PluginConfig = {
     provider: {
       qiniu: {
         name: "Mine",
@@ -79,10 +91,12 @@ test("config has no built-in models and enforces the fixed provider settings", a
   }
   await plugin.config(cfg)
 
-  const provider = cfg.provider[PROVIDER]
+  const provider = cfg.provider?.[PROVIDER]
+  assert.ok(provider)
   assert.equal(provider.name, "七牛云")
   assert.equal(provider.npm, CHAT_SDK)
   assert.equal(provider.api, BASE_URL)
+  assert.ok(provider.models)
   assert.deepEqual(Object.keys(provider.models), ["mine/custom"])
 })
 
@@ -92,19 +106,23 @@ test("loader sends the API key only to the fixed inference origin", async () => 
   const loaded = await plugin.auth.loader(async () => auth())
 
   assert.equal(loaded.baseURL, BASE_URL)
-  await loaded.fetch("https://api.qnaigc.com/v1/chat/completions", {
+  await loaded.fetch?.("https://api.qnaigc.com/v1/chat/completions", {
     method: "POST",
     body: "{}",
     headers: { "x-api-key": "remove-me", "content-type": "application/json" },
   })
 
   const [call] = mock.calls
+  assert.ok(call)
   assert.equal(call.headers.get("authorization"), "Bearer sk-test-secret")
   assert.equal(call.headers.get("x-api-key"), null)
   assert.equal(call.init.redirect, "error")
 
   await assert.rejects(
-    loaded.fetch("https://other.example/v1/chat/completions", { method: "POST", body: "{}" }),
+    loaded.fetch?.("https://other.example/v1/chat/completions", {
+      method: "POST",
+      body: "{}",
+    }) ?? Promise.reject(new Error("missing fetch")),
     /拒绝/,
   )
   assert.equal(mock.calls.length, 1)
@@ -137,11 +155,11 @@ test("provider.models loads chat models from the fixed catalog without sending t
   )
 
   assert.deepEqual(Object.keys(models), ["anthropic/claude-sonnet-5-6"])
-  assert.equal(mock.calls[0].url, MARKET_URL)
-  assert.equal(mock.calls[0].headers.get("authorization"), null)
-  assert.equal(mock.calls[0].init.redirect, "error")
+  assert.equal(mock.calls[0]?.url, MARKET_URL)
+  assert.equal(mock.calls[0]?.headers.get("authorization"), null)
+  assert.equal(mock.calls[0]?.init.redirect, "error")
 
-  const model = models["anthropic/claude-sonnet-5-6"]
+  const model = models["anthropic/claude-sonnet-5-6"] as ReturnType<typeof runtimeModel>
   assert.equal(model.name, "Claude-Sonnet-5.6")
   assert.deepEqual(model.api, { id: model.id, url: BASE_URL, npm: CHAT_SDK })
   assert.deepEqual(model.limit, { context: 1_000_000, output: 128_000 })
@@ -170,6 +188,8 @@ test("catalog metadata is mapped directly and failures keep the previous list", 
       }),
     ],
   })
+  assert.ok(entry)
+
   const model = runtimeModel(entry)
   assert.equal(model.capabilities.reasoning, false)
   assert.equal(model.capabilities.toolcall, false)
@@ -183,4 +203,3 @@ test("catalog metadata is mapped directly and failures keep the previous list", 
   )
   assert.equal(result, current)
 })
-

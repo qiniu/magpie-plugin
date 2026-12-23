@@ -69,13 +69,23 @@ function modelLimits(item: MarketModel) {
   return { context, output }
 }
 
+// Magpie converts reference URLs into file data before the plugin receives them.
+const urlOnlyInputs = new Set([
+  "kling/kling-image-4.0",
+  "kling/kling-video-4.0",
+  "kling/kling-video-4.0-flash",
+  "minimax/minimax-h3",
+  "minimax/minimax-h3-max",
+  "sandai/magi-2",
+])
+
 export function runtimeModel(item: MarketModel, image = false, video = false): RuntimeModel {
   const id = item.id.trim()
   const flags = modelFlags(item)
   const text = !image && !video
   if (!text) {
     flags.reasoning = flags.toolcall = false
-    flags.input = { text: true, image: true, video: false, audio: false, pdf: false }
+    flags.input = { text: true, image: !urlOnlyInputs.has(id), video: false, audio: false, pdf: false }
   }
   const attachment =
     flags.input.image || flags.input.audio || flags.input.video || flags.input.pdf

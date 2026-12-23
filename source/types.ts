@@ -1,6 +1,7 @@
 export type PluginFetch = (input: unknown, init?: RequestInit) => Promise<Response>
 
 export interface PluginInput {
+  magpie?: object
   fetch?: PluginFetch
 }
 
@@ -20,10 +21,17 @@ export interface LoadedAuth {
 export interface AuthMethod {
   type: "api"
   label: string
-  prompts: { type: "password"; key: string; message: string; validate: (key: unknown) => string | undefined }[]
-  authorize: (inputs: { apiKey?: string }, options?: { signal?: AbortSignal }) => Promise<
-    { type: "failed"; error: string } | { type: "success"; key: string }
-  >
+  placeholder?: string
+  prompts?: {
+    type: "password"
+    key: string
+    message: string
+    validate: (key: unknown) => string | undefined
+  }[]
+  authorize?: (
+    inputs: { apiKey?: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<{ type: "failed"; error: string } | { type: "success"; key: string }>
 }
 
 export interface ProviderConfig {

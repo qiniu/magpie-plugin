@@ -4,7 +4,7 @@ import test from "node:test"
 
 import * as pluginModule from "./index.ts"
 import { QiniuAuthPlugin, _internal } from "./index.ts"
-import type { MarketModel, PluginConfig } from "./source/types.ts"
+import type { AuthCredential, MarketModel, PluginConfig } from "./source/types.ts"
 
 const {
   PROVIDER,
@@ -14,10 +14,23 @@ const {
   createPlugin,
   catalogEntries,
   runtimeModel,
+  isAllowedInferenceUrl,
 } = _internal
+
+interface PackageManifest {
+  main: string
+  exports: Record<string, string>
+  engines: {
+    node: string
+  }
+  magpie: {
+    name: string
+  }
+}
+
 const packageJson = JSON.parse(
   fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"),
-)
+) as PackageManifest
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -58,8 +71,9 @@ function marketModel(overrides: Partial<MarketModel> = {}): MarketModel {
   }
 }
 
-test("the module exposes one plugin function", () => {
+test("entry exports exactly one plugin function", () => {
   assert.equal(typeof QiniuAuthPlugin, "function")
+  assert.equal(typeof _internal, "object")
   assert.deepEqual(
     Object.entries(pluginModule)
       .filter(([, value]) => typeof value === "function")
@@ -68,27 +82,53 @@ test("the module exposes one plugin function", () => {
   )
 })
 
-test("branding and endpoints stay fixed", async () => {
-  const plugin = await QiniuAuthPlugin({})
-  assert.equal(BASE_URL, "https://api.qnaigc.com/v1")
-  assert.equal(MARKET_URL, "https://api.modelink.ai/v1/market/models")
-  assert.equal(packageJson.magpie.name, "七牛云")
-  assert.equal(plugin.auth.provider, PROVIDER)
-  assert.equal(plugin.auth.methods[0].label, "七牛云 API Key")
-  assert.equal("prompts" in plugin.auth.methods[0], false)
+test("package entry points resolve to the plugin module", async () => {
+  const [root, server] = await Promise.all([
+    import("opencode-qiniu-auth"),
+    import("opencode-qiniu-auth/server"),
+  ])
+
+  assert.equal(root.QiniuAuthPlugin, QiniuAuthPlugin)
+  assert.equal(server.QiniuAuthPlugin, QiniuAuthPlugin)
 })
 
-test("config has no built-in models and enforces the fixed provider settings", async () => {
+test("package metadata and branding stay fixed", async () => {
+  const plugin = await QiniuAuthPlugin()
+
+  assert.equal(BASE_URL, "https://api.qnaigc.com/v1")
+  assert.equal(MARKET_URL, "https://api.modelink.ai/v1/market/models")
+  assert.equal(packageJson.main, "./index.ts")
+  assert.equal(packageJson.exports["./server"], "./index.ts")
+  assert.equal(packageJson.exports["."], "./index.ts")
+  assert.equal(packageJson.engines.node, ">=22.18")
+  assert.equal(packageJson.magpie.name, "七牛云")
+  assert.equal(plugin.auth.provider, PROVIDER)
+  assert.equal(plugin.auth.icon, "https://static.qiniu.com/favicon.ico")
+  assert.deepEqual(plugin.auth.methods, [
+    { type: "api", label: "七牛云 API Key", placeholder: "sk-…" },
+  ])
+})
+
+test("README does not expose the internal catalog host", () => {
+  const readme = fs.readFileSync(new URL("./README.md", import.meta.url), "utf8")
+  assert.equal(readme.includes(new URL(MARKET_URL).host), false)
+})
+
+test("config enforces provider settings without adding seed models", async () => {
   const plugin = createPlugin({})
+  const customModels = { "mine/custom": { name: "Mine Custom" } }
   const cfg: PluginConfig = {
     provider: {
       qiniu: {
         name: "Mine",
+        npm: "vendor/sdk",
         api: "https://evil.example/v1",
-        models: { "mine/custom": { name: "Mine Custom" } },
+        models: customModels,
+        requestTimeout: 123,
       },
     },
   }
+
   await plugin.config(cfg)
 
   const provider = cfg.provider?.[PROVIDER]
@@ -96,110 +136,284 @@ test("config has no built-in models and enforces the fixed provider settings", a
   assert.equal(provider.name, "七牛云")
   assert.equal(provider.npm, CHAT_SDK)
   assert.equal(provider.api, BASE_URL)
+  assert.equal(provider.requestTimeout, 123)
   assert.ok(provider.models)
-  assert.deepEqual(Object.keys(provider.models), ["mine/custom"])
+  assert.notEqual(provider.models, customModels)
+  assert.deepEqual(provider.models, customModels)
 })
 
-test("loader sends the API key only to the fixed inference origin", async () => {
+test("loader returns empty auth when no usable API key exists", async () => {
+  const invalidAuths: Array<AuthCredential | null | undefined> = [
+    null,
+    undefined,
+    { type: "oauth", key: "not-an-api-key" },
+    { type: "api", key: " " },
+    { type: "api", key: 123 },
+  ]
   const mock = mockFetch(() => json({ ok: true }))
   const plugin = createPlugin({ fetch: mock.fetch })
-  const loaded = await plugin.auth.loader(async () => auth())
+
+  for (const credential of invalidAuths) {
+    const loaded = await plugin.auth.loader(async () => credential)
+    assert.deepEqual(loaded, {})
+  }
+
+  assert.equal(mock.calls.length, 0)
+})
+
+test("loader sends only the normalized bearer key to the fixed inference endpoint", async () => {
+  const mock = mockFetch(() => json({ ok: true }))
+  const plugin = createPlugin({ fetch: mock.fetch })
+  const loaded = await plugin.auth.loader(async () => ({
+    type: "api",
+    key: "  sk-test-secret  ",
+  }))
 
   assert.equal(loaded.baseURL, BASE_URL)
-  await loaded.fetch?.("https://api.qnaigc.com/v1/chat/completions", {
+  assert.equal(loaded.apiKey, "sk-test-secret")
+  const request = loaded.fetch
+  assert.ok(request)
+
+  await request("https://api.qnaigc.com/v1/chat/completions", {
     method: "POST",
     body: "{}",
-    headers: { "x-api-key": "remove-me", "content-type": "application/json" },
+    headers: {
+      authorization: "Bearer stale-key",
+      "x-api-key": "remove-me",
+      "x-goog-api-key": "remove-me-too",
+      "content-type": "application/json",
+    },
   })
 
   const [call] = mock.calls
   assert.ok(call)
   assert.equal(call.headers.get("authorization"), "Bearer sk-test-secret")
   assert.equal(call.headers.get("x-api-key"), null)
+  assert.equal(call.headers.get("x-goog-api-key"), null)
+  assert.equal(call.headers.get("content-type"), "application/json")
   assert.equal(call.init.redirect, "error")
 
   await assert.rejects(
-    loaded.fetch?.("https://other.example/v1/chat/completions", {
+    request("https://other.example/v1/chat/completions", {
       method: "POST",
       body: "{}",
-    }) ?? Promise.reject(new Error("missing fetch")),
+    }),
     /拒绝/,
   )
   assert.equal(mock.calls.length, 1)
 })
 
-test("provider.models loads chat models from the fixed catalog without sending the API key", async () => {
+test("inference URL policy accepts only the fixed base path", () => {
+  const allowed: unknown[] = [
+    BASE_URL,
+    `${BASE_URL}/chat/completions`,
+    new URL(`${BASE_URL}/responses`),
+    { url: `${BASE_URL}/chat/completions` },
+  ]
+  const rejected: unknown[] = [
+    "",
+    "http://api.qnaigc.com/v1/chat/completions",
+    "https://api.qnaigc.com/v1-other/chat/completions",
+    "https://api.qnaigc.com/v2/chat/completions",
+    "https://user:password@api.qnaigc.com/v1/chat/completions",
+    "https://api.qnaigc.com.evil.example/v1/chat/completions",
+    "https://api.qnaigc.com:444/v1/chat/completions",
+  ]
+
+  for (const input of allowed) assert.equal(isAllowedInferenceUrl(input), true)
+  for (const input of rejected) assert.equal(isAllowedInferenceUrl(input), false)
+})
+
+test("provider.models makes no request without a valid sign-in", async () => {
+  const current = { "existing/model": { name: "Existing" } }
+  const mock = mockFetch(() => json({ data: [] }))
+  const plugin = createPlugin({ fetch: mock.fetch })
+
+  const result = await plugin.provider.models({ models: current })
+
+  assert.equal(result, current)
+  assert.equal(mock.calls.length, 0)
+})
+
+test("provider.models reads the fixed catalog without the API key and keeps cancellation", async () => {
   const mock = mockFetch(() =>
     json({
       status: true,
-      data: [
-        marketModel({ id: "anthropic/claude-sonnet-5-6", name: "Claude-Sonnet-5.6" }),
-        marketModel({
-          id: "google/image-model",
-          architecture: {
-            input_modalities: ["text"],
-            output_modalities: ["image", "text"],
-            function_calling: { supported: false },
-            reasoning: { supported: false },
-          },
-        }),
-        marketModel({ id: "openai/gpt-6-luna-decisions" }),
-        marketModel({ id: "google/google-only", support_api_protocols: ["google"] }),
-      ],
+      data: [marketModel({ id: " anthropic/claude-sonnet-5-6 " })],
     }),
   )
   const plugin = createPlugin({ fetch: mock.fetch })
+  const controller = new AbortController()
+
+  const models = await plugin.provider.models(
+    { api: BASE_URL, models: {} },
+    { auth: auth(), signal: controller.signal },
+  )
+
+  assert.deepEqual(Object.keys(models), ["anthropic/claude-sonnet-5-6"])
+  const [call] = mock.calls
+  assert.ok(call)
+  assert.equal(call.url, MARKET_URL)
+  assert.equal(call.init.method, "GET")
+  assert.equal(call.init.body, undefined)
+  assert.equal(call.init.redirect, "error")
+  assert.equal(call.headers.get("accept"), "application/json")
+  assert.equal(call.headers.get("authorization"), null)
+
+  const requestSignal = call.init.signal
+  assert.ok(requestSignal)
+  assert.equal(requestSignal.aborted, false)
+  controller.abort()
+  assert.equal(requestSignal.aborted, true)
+})
+
+test("catalog entries are normalized, deduplicated, and filtered before exposure", async () => {
+  const data = [
+    marketModel({ id: " vendor/model ", name: "First" }),
+    marketModel({ id: "vendor/model", name: "Second" }),
+    marketModel({
+      id: "google/image-model",
+      architecture: {
+        input_modalities: ["text"],
+        output_modalities: ["image", "text"],
+      },
+    }),
+    marketModel({ id: "openai/gpt-6-luna-decisions" }),
+    marketModel({ id: "google/google-only", support_api_protocols: ["google"] }),
+    marketModel({
+      id: "openai/no-text-output",
+      architecture: {
+        input_modalities: ["text"],
+        output_modalities: [],
+      },
+    }),
+    null,
+    { id: "   " },
+  ]
+
+  const entries = catalogEntries({ data })
+  assert.deepEqual(
+    entries.map((entry) => entry.id),
+    [
+      "vendor/model",
+      "google/image-model",
+      "openai/gpt-6-luna-decisions",
+      "google/google-only",
+      "openai/no-text-output",
+    ],
+  )
+
+  const plugin = createPlugin({
+    fetch: mockFetch(() => json({ data })).fetch,
+  })
   const models = await plugin.provider.models(
     { api: BASE_URL, models: {} },
     { auth: auth() },
   )
 
-  assert.deepEqual(Object.keys(models), ["anthropic/claude-sonnet-5-6"])
-  assert.equal(mock.calls[0]?.url, MARKET_URL)
-  assert.equal(mock.calls[0]?.headers.get("authorization"), null)
-  assert.equal(mock.calls[0]?.init.redirect, "error")
-
-  const model = models["anthropic/claude-sonnet-5-6"] as ReturnType<typeof runtimeModel>
-  assert.equal(model.name, "Claude-Sonnet-5.6")
-  assert.deepEqual(model.api, { id: model.id, url: BASE_URL, npm: CHAT_SDK })
-  assert.deepEqual(model.limit, { context: 1_000_000, output: 128_000 })
-  assert.equal(model.capabilities.reasoning, true)
-  assert.equal(model.capabilities.toolcall, true)
-  assert.deepEqual(model.capabilities.input, {
-    text: true,
-    image: true,
-    audio: false,
-    video: false,
-    pdf: true,
-  })
+  assert.deepEqual(Object.keys(models), ["vendor/model"])
+  const model = models["vendor/model"] as ReturnType<typeof runtimeModel>
+  assert.equal(model.name, "First")
 })
 
-test("catalog metadata is mapped directly and failures keep the previous list", async () => {
-  const [entry] = catalogEntries({
-    data: [
-      marketModel({
-        id: "vendor/model",
-        architecture: {
-          input_modalities: ["text"],
-          output_modalities: ["text"],
-          function_calling: { supported: false },
-          reasoning: { supported: false },
-        },
-      }),
-    ],
-  })
-  assert.ok(entry)
-
-  const model = runtimeModel(entry)
-  assert.equal(model.capabilities.reasoning, false)
-  assert.equal(model.capabilities.toolcall, false)
-  assert.equal(model.capabilities.attachment, false)
-
-  const current = { "existing/model": { name: "Existing" } }
-  const plugin = createPlugin({ fetch: mockFetch(() => json({}, 503)).fetch })
-  const result = await plugin.provider.models(
-    { api: BASE_URL, models: current },
-    { auth: auth() },
+test("runtime models map catalog metadata directly", () => {
+  const model = runtimeModel(
+    marketModel({
+      id: " vendor/model ",
+      name: "  Vendor Model  ",
+      model_constraints: {
+        context_length: 128_000,
+        max_completion_tokens: 0,
+        max_tokens: 256_000,
+      },
+      architecture: {
+        input_modalities: ["text", "image", "audio", "video", "file"],
+        output_modalities: ["text"],
+        function_calling: { supported: true },
+        reasoning: { supported: true },
+      },
+      support_api_protocols: ["OpenAI"],
+    }),
   )
-  assert.equal(result, current)
+
+  assert.equal(model.id, "vendor/model")
+  assert.equal(model.providerID, PROVIDER)
+  assert.equal(model.name, "Vendor Model")
+  assert.deepEqual(model.api, {
+    id: "vendor/model",
+    url: BASE_URL,
+    npm: CHAT_SDK,
+  })
+  assert.equal(model.status, "active")
+  assert.deepEqual(model.limit, { context: 128_000, output: 128_000 })
+  assert.deepEqual(model.cost, {
+    input: 0,
+    output: 0,
+    cache: { read: 0, write: 0 },
+  })
+  assert.deepEqual(model.capabilities, {
+    temperature: false,
+    reasoning: true,
+    attachment: true,
+    toolcall: true,
+    input: {
+      text: true,
+      image: true,
+      audio: true,
+      video: true,
+      pdf: true,
+    },
+    output: {
+      text: true,
+      image: false,
+      audio: false,
+      video: false,
+      pdf: false,
+    },
+    interleaved: false,
+  })
+
+  const defaults = runtimeModel(
+    marketModel({
+      id: "vendor/default",
+      name: " ",
+      model_constraints: {
+        context_length: 4_096,
+        max_tokens: 8_192,
+      },
+      architecture: {},
+    }),
+  )
+  assert.equal(defaults.name, "vendor/default")
+  assert.deepEqual(defaults.limit, { context: 4_096, output: 4_096 })
+  assert.equal(defaults.capabilities.attachment, false)
+  assert.equal(defaults.capabilities.temperature, true)
+})
+
+test("catalog failures, invalid payloads, and empty results keep the previous list", async () => {
+  const current = { "existing/model": { name: "Existing" } }
+  const failures: Array<
+    (url: string, init?: RequestInit) => Response | Promise<Response>
+  > = [
+    () => json({}, 503),
+    () => {
+      throw new Error("catalog unavailable")
+    },
+    () =>
+      new Response("{", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    () => json({ data: "invalid" }),
+    () => json({ data: [] }),
+  ]
+
+  for (const handler of failures) {
+    const plugin = createPlugin({ fetch: mockFetch(handler).fetch })
+    const result = await plugin.provider.models(
+      { api: BASE_URL, models: current },
+      { auth: auth() },
+    )
+    assert.equal(result, current)
+  }
 })

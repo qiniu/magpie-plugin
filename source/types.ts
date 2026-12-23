@@ -96,26 +96,11 @@ export interface RuntimeModel {
   variants: Record<string, unknown>
 }
 
-export interface MarketArchitecture {
-  input_modalities?: unknown
-  output_modalities?: unknown
-  function_calling?: {
-    supported?: unknown
-  }
-  reasoning?: {
-    supported?: unknown
-  }
-}
-
 export interface MarketModel {
   id: string
-  name?: string
-  model_constraints?: {
-    context_length?: unknown
-    max_completion_tokens?: unknown
-    max_tokens?: unknown
-  }
-  architecture?: MarketArchitecture
+  name?: unknown
+  model_constraints?: unknown
+  architecture?: unknown
   support_api_protocols?: unknown
 }
 

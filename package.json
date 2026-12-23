@@ -4,6 +4,10 @@
   "description": "Qiniu model provider plugin for Magpie and OpenCode.",
   "type": "module",
   "main": "./index.ts",
+  "exports": {
+    "./server": "./index.ts",
+    ".": "./index.ts"
+  },
   "files": [
     "index.ts",
     "source",
@@ -37,7 +41,7 @@
     "typescript": "^7.1.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
   },
   "magpie": {
     "name": "七牛云",

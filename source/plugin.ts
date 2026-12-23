@@ -100,15 +100,18 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
           signal: createRequestSignal(signal),
         }
         try {
-          const [market, list] = await Promise.all([
+          const [market, account] = await Promise.allSettled([
             request(MARKET_URL, { ...options, headers: { accept: "application/json" } }),
             request(BASE_URL + "/models", { ...options, headers: { authorization: "Bearer " + key } }),
           ])
+          signal?.throwIfAborted()
+          if (account.status === "rejected") return current
+          const list = account.value
           if (list.status === 401)
             throw Object.assign(new Error("七牛云密钥无效，请重新登录。"), { signIn: "expired" })
           if (list.status === 403) return {}
-          if (!market.ok || !list.ok) return current
-          const entries = catalogEntries(await market.json())
+          if (market.status === "rejected" || !market.value.ok || !list.ok) return current
+          const entries = catalogEntries(await market.value.json())
           const models = await list.json()
           if (!entries.length || !Array.isArray(models?.data)) return current
           // /models reports service status for a subset of text models. It omits media entirely.

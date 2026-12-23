@@ -123,12 +123,16 @@ test("model refresh isolates account status, rejects private and retired entries
   const { plugin, calls } = await setup([
     catalog(),
     json({ data: [{ id: video, service_status: "unavailable" }] }),
+    bill(),
     catalog(),
     json({ data: [] }),
+    bill(),
     catalog(),
     json({}, 403),
+    bill(),
     catalog(),
     json({}, 401),
+    bill(),
   ])
   const models = await plugin.provider.models({}, { auth: await auth() })
   assert.deepEqual(Object.keys(models), [omni.id])
@@ -137,7 +141,9 @@ test("model refresh isolates account status, rejects private and retired entries
   assert.ok((await plugin.provider.models({}, { auth: { type: "api", key: "sk-second" } }))[video])
   assert.equal(calls[0].url, MARKET_URL)
   assert.equal(calls[0].headers.has("authorization"), false)
-  assert.equal(calls[3].headers.get("authorization"), "Bearer sk-second")
+  assert.equal(calls[4].headers.get("authorization"), "Bearer sk-second")
+  assert.equal(calls[5].url, cost)
+  assert.equal(calls[5].headers.get("authorization"), "Bearer sk-second")
   assert.deepEqual(await plugin.provider.models({ models }, { auth: await auth() }), {})
   await assert.rejects(plugin.provider.models({}, { auth: await auth() }), { signIn: "expired" })
 })
@@ -363,4 +369,113 @@ test("a public catalog outage cannot hide account rejection", async () => {
     if (status === 401) await assert.rejects(refresh, { signIn: "expired" })
     else assert.deepEqual(await refresh, {})
   }
+})
+
+test("a successful public list cannot authenticate a revoked key, temporary billing failures keep the list", async () => {
+  const current = { models: { cached: {} } }
+  for (const status of [401, 403, 429, 503]) {
+    const { plugin } = await setup([
+      json({ data: [{ id: video, architecture: { output_modalities: ["video"] } }] }),
+      json({ data: [] }),
+      json({}, status),
+    ])
+    const refresh = plugin.provider.models(current, { auth: await auth() })
+    if (status === 401) await assert.rejects(refresh, { signIn: "expired" })
+    else if (status === 403) assert.deepEqual(await refresh, {})
+    else assert.equal(await refresh, current.models)
+  }
+  const { plugin, calls } = await setup([])
+  await assert.rejects(plugin.provider.models(current, { auth: { type: "api", key: "tk-revoked" } }), {
+    signIn: "expired",
+  })
+  assert.equal(calls.length, 0)
+})
+
+test("Wan 3.0 uses Bearer through task completion without credentials on the file request", async () => {
+  for (const model of ["alibaba/wan-3.0", "alibaba/wan-3.0-prime"]) {
+    const { send, calls } = await setup([
+      json({ request_id: "job" }),
+      json({ request_id: "job", status: "COMPLETED" }),
+      json({ video: { url: "https://aitoken-video.qnaigc.com/file" } }),
+      new Response("mp4"),
+    ])
+    const { id } = await (await send("/videos", { model, prompt: "boat" })).json()
+    const path = "/videos/" + id
+    assert.equal((await (await send(path)).json()).status, "completed")
+    assert.equal(await (await send(path + "/content")).text(), "mp4")
+    assert.deepEqual(
+      calls.map((call) => call.headers.get("authorization")),
+      ["Bearer sk-dummy", "Bearer sk-dummy", "Bearer sk-dummy", null],
+    )
+  }
+})
+
+test("image adapters check supported ratios and handle malformed queue responses", async () => {
+  const model = "google/gemini-3-pro-image"
+  const prompt = "boat"
+  const { send, calls } = await setup([
+    json({}),
+    new Response("html"),
+    json({ request_id: "a" }),
+    new Response(""),
+    json({ request_id: "b" }),
+    json({ status: "COMPLETED", request_id: "b" }),
+    new Response("oops"),
+  ])
+  await send("/images/generations", { model: "openai/gpt-image-2", prompt, response_format: "b64_json" })
+  assert.equal(JSON.parse(String(calls[0].init.body)).response_format, undefined)
+  for (const size of ["1792x1024", "1024x1792", "1:1"]) {
+    assert.equal((await send("/images/generations", { model, prompt, size })).status, 502)
+  }
+  assert.deepEqual(
+    [1, 2, 4].map((i) => JSON.parse(String(calls[i].init.body)).aspect_ratio),
+    ["16:9", "9:16", "1:1"],
+  )
+  assert.equal((await send("/images/generations", { model, prompt, size: "7:4" })).status, 400)
+  assert.equal(calls.length, 7)
+})
+
+test("MAGI requires HTTPS, Kling Preview rejects 720p and H3 supports 2K", async () => {
+  const { send, calls } = await setup([json({ request_id: "h3" })])
+  for (const input_reference of [
+    "http://example.com/boat.jpg",
+    "data:image/png;base64,cG5n",
+    pic + "x".repeat(8192),
+  ]) {
+    assert.equal(
+      (await send("/videos", { model: "sandai/magi-2", prompt: "boat", input_reference })).status,
+      400,
+    )
+  }
+  assert.equal(
+    (await send("/videos", { model: "kling/kling-video-4.5-preview", prompt: "boat", size: "1280x720" }))
+      .status,
+    400,
+  )
+  assert.equal(calls.length, 0)
+  assert.equal(
+    (await send("/videos", { model: "minimax/minimax-h3", prompt: "boat", size: "2560x1440" })).status,
+    200,
+  )
+  assert.equal(JSON.parse(String(calls[0].init.body)).resolution, "2K")
+})
+
+test("empty billing records are accepted while malformed authentication responses are rejected", async () => {
+  const { plugin } = await setup([
+    json({ status: true, data: { api_keys: null } }),
+    json({ status: true, data: { api_keys: [{ api_key_id: 789, models: null, total_fee: 0 }] } }),
+    json({ status: true, data: {} }),
+    json({ status: true, data: { api_keys: [{ api_key_id: 789, models: null, total_fee: 1 }] } }),
+  ])
+  for (const type of ["success", "success", "failed", "failed"]) {
+    assert.equal((await plugin.auth.methods[0].authorize({ apiKey: "sk-dummy" })).type, type)
+  }
+})
+
+test("chat requests preserve streaming bodies and replace credentials", async () => {
+  const { fetch, calls } = await setup([new Response("ok")])
+  const stream = new ReadableStream()
+  await fetch(BASE_URL + "/chat/completions", { method: "POST", body: stream })
+  assert.equal(calls[0].init.body, stream)
+  assert.equal(calls[0].headers.get("authorization"), "Bearer sk-dummy")
 })

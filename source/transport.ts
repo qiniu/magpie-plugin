@@ -11,7 +11,7 @@ export function problem(message: string, status = 400) {
 }
 
 export function api(relay: Relay, path: string, body?: object) {
-  const scheme = path.startsWith("/queue/") ? "Key" : "Bearer"
+  const scheme = path.startsWith("/queue/") && !path.startsWith("/queue/alibaba/wan-3.0") ? "Key" : "Bearer"
   return relay.request("https://api.qnaigc.com" + path, {
     method: body ? "POST" : "GET",
     headers: { authorization: `${scheme} ${relay.key}`, "content-type": "application/json" },

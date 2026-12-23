@@ -12,6 +12,7 @@ function deadline(signal?: AbortSignal | null) {
 
 export class AccountError extends Error {
   signIn: "expired" | "kept" = "kept"
+  forbidden = false
 }
 
 export function validationError(key: unknown) {
@@ -22,7 +23,7 @@ export function validationError(key: unknown) {
 
 export async function readBill(request: PluginFetch, key: string, signal?: AbortSignal | null) {
   const error = validationError(key)
-  if (error) throw new AccountError(error)
+  if (error) throw Object.assign(new AccountError(error), { signIn: "expired" })
   const response = await request(COST, {
     method: "GET",
     headers: { authorization: `Bearer ${key.trim()}` },
@@ -32,10 +33,13 @@ export async function readBill(request: PluginFetch, key: string, signal?: Abort
   if (response.status === 401) {
     throw Object.assign(new AccountError("七牛云密钥无效或已过期，请重新登录。"), { signIn: "expired" })
   }
-  if (response.status === 403) throw new AccountError("当前密钥没有查询账单的权限，请检查权限和 IP 限制。")
+  if (response.status === 403)
+    throw Object.assign(new AccountError("当前密钥没有查询账单的权限，请检查权限和 IP 限制。"), {
+      forbidden: true,
+    })
   if (!response.ok) throw new AccountError(`七牛云账单查询失败（HTTP ${response.status}）。`)
   const body = await response.json()
-  const rows = body?.data?.api_keys
+  const rows = body?.data?.api_keys === null ? [] : body?.data?.api_keys
   if (body?.status !== true || !Array.isArray(rows) || rows.length > 1) {
     throw new AccountError("七牛云账单格式异常。")
   }
@@ -45,6 +49,7 @@ export async function readBill(request: PluginFetch, key: string, signal?: Abort
     throw new AccountError("七牛云账单缺少密钥编号或费用。")
   }
   const amounts = new Map<string, number>()
+  if (row.models === null && row.total_fee === 0) return { id: Number(row.api_key_id), fee: 0, amounts }
   if (!Array.isArray(row.models)) throw new AccountError("七牛云缺少模型用量明细。")
   for (const model of row.models) {
     if (!Array.isArray(model?.items)) throw new AccountError("七牛云缺少计费项明细。")
@@ -65,8 +70,8 @@ export function accountMessage(error: unknown) {
 
 // Bind the optional finance profile to a stable Key ID, never to the active account order.
 async function readBalance(request: PluginFetch, id: number, signal?: AbortSignal) {
-  const ak = process.env[`MAGPIE_QINIU_${id}_AK`]
-  const sk = process.env[`MAGPIE_QINIU_${id}_SK`]
+  const ak = process.env[`MAGPIE_QINIU_${id}_AK`]?.trim()
+  const sk = process.env[`MAGPIE_QINIU_${id}_SK`]?.trim()
   if (!ak && !sk) return
   if (!ak || !sk) throw new Error("Incomplete finance profile")
   const type = "application/x-www-form-urlencoded"

@@ -48,13 +48,13 @@ async function queued(input: Relay, path: string, root: string, params: object) 
   const relay = { ...input, signal: AbortSignal.any([input.signal, AbortSignal.timeout(300_000)]) }
   const start = await api(relay, "/queue/" + path, params)
   if (!start.ok) return start
-  const id = (await start.json())?.request_id
+  const id = (await start.json().catch(() => null))?.request_id
   if (!validId(id)) return problem("图片任务 ID 异常。", 502)
   const task = `/queue/${root}/requests/${id}`
   for (;;) {
     const response = await api(relay, task + "/status")
     if (!response.ok) return response
-    const state = await response.json()
+    const state = await response.json().catch(() => null)
     if (state?.request_id !== id) return problem("图片任务 ID 不匹配。", 502)
     if (state.status === "COMPLETED" && !state.detail) break
     if (!["IN_QUEUE", "IN_PROGRESS"].includes(state.status)) return problem("七牛云图片任务失败。", 502)
@@ -62,12 +62,13 @@ async function queued(input: Relay, path: string, root: string, params: object) 
   }
   const result = await api(relay, task)
   if (!result.ok) return result
-  const images = (await result.json())?.images
+  const images = (await result.json().catch(() => null))?.images
   if (!Array.isArray(images) || !images.length || images.length > 4) return problem("图片结果异常。", 502)
   const data = []
   for (const image of images) {
     const url = resultUrl(image?.url)
-    if (!url) return problem("未获取到可信的图片下载地址。", 502)
+    if (!url)
+      return problem(`图片任务 ${id} 已完成，但下载地址未通过验证。请保留任务编号，避免重复生成。`, 502)
     const file = await relay.request(url, { signal: relay.signal, redirect: "error" })
     if (!file.ok) return problem("图片下载失败。", 502)
     data.push({ b64_json: Buffer.from(await file.arrayBuffer()).toString("base64") })
@@ -95,6 +96,7 @@ export async function imageRequest(relay: Relay, req: Request) {
     const input = body.image ?? body.images
     if (pathName.endsWith("/edits") && (!input || (Array.isArray(input) && !input.length)))
       return problem("请提供待编辑的图片。")
+    if (model.startsWith("openai/gpt-image-")) delete body.response_format
     return api(relay, pathName, body)
   }
   const inputs = body.image ?? body.images
@@ -145,6 +147,17 @@ export async function imageRequest(relay: Relay, req: Request) {
       params.aspect_ratio = `${w / a}:${h / a}`
     } else if (typeof size === "string" && /^\d+:\d+$/.test(size)) params.aspect_ratio = size
     else return problem("请填写图片尺寸或宽高比。")
+  }
+  if (params.aspect_ratio) {
+    const ratios = ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9"]
+    if (!kling) {
+      ratios.push("5:4", "4:5")
+      if (model !== "google/gemini-3-pro-image") ratios.push("4:1", "1:4", "8:1", "1:8")
+    }
+    if (size === "1792x1024") params.aspect_ratio = "16:9"
+    if (size === "1024x1792") params.aspect_ratio = "9:16"
+    if (!ratios.includes(String(params.aspect_ratio)))
+      return problem("此型号支持的宽高比为 " + ratios.join("、"))
   }
   if (body.resolution && body.resolution !== "auto") params.resolution = body.resolution
   return queued(relay, path, statusRoot, params)

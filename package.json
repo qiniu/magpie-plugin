@@ -20,11 +20,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yinxulai/qiniu-magpie-plugin.git"
+    "url": "git+https://github.com/qiniu/magpie-plugin.git"
   },
-  "homepage": "https://github.com/yinxulai/qiniu-magpie-plugin#readme",
+  "homepage": "https://github.com/qiniu/magpie-plugin#readme",
   "bugs": {
-    "url": "https://github.com/yinxulai/qiniu-magpie-plugin/issues"
+    "url": "https://github.com/qiniu/magpie-plugin/issues"
   },
   "scripts": {
     "test": "node --test",

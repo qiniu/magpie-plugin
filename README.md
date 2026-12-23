@@ -14,14 +14,14 @@
 ## 安装
 
 ```sh
-magpie plugin add github:yinxulai/qiniu-magpie-plugin
+magpie plugin add github:qiniu/magpie-plugin
 ```
 
 本地开发：
 
 ```sh
-git clone https://github.com/yinxulai/qiniu-magpie-plugin.git
-magpie plugin add ./qiniu-magpie-plugin
+git clone https://github.com/qiniu/magpie-plugin.git
+magpie plugin add ./magpie-plugin
 ```
 
 ## 登录

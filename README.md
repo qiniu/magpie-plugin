@@ -6,16 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-source-3178C6?logo=typescript&logoColor=white)](https://github.com/qiniu/magpie-plugin/blob/main/tsconfig.json)
 [![Magpie Plugin](https://img.shields.io/badge/Magpie-plugin-111827)](https://usemagpie.ai/docs/zh/plugins#overview)
 
-七牛云模型供应商插件，适用于 Magpie，并遵循 OpenCode v1 插件协议。登录一次七牛云 API Key，Agent 即可通过 `qiniu/<model-id>` 使用七牛云文本对话模型。
-
-## 功能
-
-- 使用七牛云 API Key 登录，不要求填写其他配置。
-- 推理请求固定发送到 `https://api.qnaigc.com/v1`。
-- 登录后从七牛云模型目录动态加载模型，不内置种子模型。
-- 只提供文本输出、支持 OpenAI 协议且非决策类的对话模型。
-- 统一使用 OpenAI 兼容的 Chat Completions 协议。
-- 模型名称、上下文长度、输出上限、输入模态、工具调用和推理能力直接映射自模型目录。
+通过一个七牛云 API Key 在 Magpie 中使用文本对话、图片生成和视频生成。插件遵循 OpenCode v1 协议，媒体工具和用量卡片由 Magpie 提供。
 
 ## 安装
 
@@ -32,63 +23,59 @@ git clone https://github.com/qiniu/magpie-plugin.git
 magpie plugin add ./magpie-plugin
 ```
 
-## 快速开始
+## 登录和模型选择
+
+使用正式的 `sk-` 密钥。登录会查询该 Key 的本月预估账单，验证成功才保存。临时 Key 无法查询账单。刷新目录与查询用量不生成内容。
 
 ```sh
 magpie plugin login qiniu
-magpie provider test qiniu
+magpie provider models qiniu
+magpie quota
 ```
 
-登录时填写七牛云 API Key 即可。登录成功后，在 Agent 中使用以下模型引用格式：
+模型引用格式为 `qiniu/<model-id>`，其中模型 ID 可包含斜杠。Magpie 可能只展示部分模型。可以在供应商页面勾选，或用以下命令追加模型。
 
-```text
-qiniu/<model-id>
+```sh
+magpie provider models qiniu +openai/gpt-image-2 +bytedance/doubao-seedance-2-0-fast-260128
 ```
 
-`<model-id>` 可以包含 `/`，实际值以模型目录返回结果为准。模型列表在登录后由 Magpie 动态加载，可随时通过 `magpie plugin --json` 查看。
+插件合并公共模型目录与当前 Key 查询到的服务状态，排除已下线、私有和明确不可用的模型。七牛云的模型列表不包含完整的媒体权限，目录可见不保证当前 Key 可以调用。多账号可通过 `magpie provider account-models qiniu` 查看并设置每个账号单独提供的模型。推理时以供应商校验为准。
 
-## 实现约定
+## 调用示例
 
-| 项目 | 值 |
-| --- | --- |
-| Provider ID | `qiniu` |
-| 展示名称 | 七牛云 |
-| 插件入口 | `index.ts` |
-| 插件协议 | OpenCode v1 |
-| AI SDK | `@ai-sdk/openai-compatible` |
-| 推理协议 | OpenAI Chat Completions |
-| 推理 Base URL | `https://api.qnaigc.com/v1` |
-| 登录方式 | 七牛云 API Key |
+以下命令会产生实际推理费用。运行 Magpie 桌面应用或在另一终端启动 `magpie serve`，也可在资源库为 Agent 添加 [Magpie Image](https://usemagpie.ai/docs/zh/images#draw)。
 
-`config` 钩子只注册供应商和固定协议设置，不注入种子模型。`provider.models` 根据目录响应生成模型列表；目录请求失败、返回无效数据或返回空列表时，保留上一次可用列表。
-
-## 安全
-
-- API Key 由 Magpie 的认证存储管理，不写入源码、日志或发布包。
-- 模型目录请求是公开请求，不携带 API Key。
-- 推理请求只允许发送到七牛云固定推理地址。
-- 发送前会覆盖原有 `Authorization`，并移除 `x-api-key` 与 `x-goog-api-key`。
-- 推理请求和模型目录请求都禁止自动重定向。
-- 模型目录请求默认 15 秒超时，同时保留调用方传入的取消信号。
-
-## 项目结构
-
-```text
-.
-├── index.ts                  # 插件入口与测试访问对象
-├── index.test.ts             # 单元测试
-├── source
-│   ├── catalog.ts            # 模型目录解析、筛选与映射
-│   ├── constants.ts          # Provider、端点与超时常量
-│   ├── plugin.ts             # config、auth、provider 钩子
-│   ├── security.ts           # 推理地址校验
-│   └── types.ts              # 协议与模型类型
-├── .github/workflows/check.yml
-├── package.json
-└── tsconfig.json
+```sh
+magpie provider test qiniu deepseek/deepseek-v4.1-flash-1214
+magpie tool generate_image --model qiniu/openai/gpt-image-2 --prompt "一只红色纸船" --size 1024x1024 --quality low -o boat.png
+magpie tool generate_video --model qiniu/bytedance/doubao-seedance-2-0-fast-260128 --prompt "纸船缓缓漂动" --image "$PWD/boat.png" --seconds 4 --size 1280x720 -o boat.mp4
 ```
 
-`index.ts` 只导出插件函数和 `_internal` 对象。Magpie 会把入口导出的每个函数视为插件，因此测试辅助函数统一放在 `_internal` 中。
+文生视频省略 `--image`。支持参考图的模型可使用 `--reference_images`，与首帧分开使用。若 Agent 获得任务 ID，用 `generation_result` 查询同一任务，避免重复计费。通过 `magpie tools generate_image` 和 `magpie tools generate_video` 查看当前可选模型与参数。
+
+| 输出 | 模型系列 | 调用方式 |
+| --- | --- | --- |
+| 对话 | 支持 OpenAI 协议的文本对话模型 | Chat Completions |
+| 图片 | GPT Image、SenseNova U、MiniMax H3 Image | OpenAI Images |
+| 图片 | Doubao 和 Dola Seedream | 火山图片接口 |
+| 图片 | Gemini、Nano Banana、可灵 | Fal 队列 |
+| 视频 | Doubao 和 Dreamina Seedance 2.0（含 Fast、Mini）、2.5（含 Flash）、2.6，可灵、Veo 3.1、Vidu、MiniMax H3、Wan 3.0、HappyWan | Fal 队列 |
+| 视频 | MAGI-2 | 火山格式异步任务 |
+
+模型从目录动态加载。插件按型号区分纯文字提示、首帧和多图参考。Vidu Q2 Pro/Turbo、Q3 标准版、Q4 Preview 需要图片。部分接口只接受公网图片 URL，例如可灵 Image 4.0、可灵 Video 4.0 / Flash 和 MiniMax H3 视频。Magpie 将文件转换成内嵌数据时，这些接口无法直接使用该文件。插件不会替用户将本地文件上传到公共图床。时长、画幅和分辨率受所选模型限制。例如 Seedance 2.0 支持 4–15 秒，2.5 和 2.6 支持 4–30 秒。可查阅[图片接口](https://docs.modelink.ai/openapi/image)和[视频接口](https://docs.modelink.ai/openapi/video)。
+
+## 用量与余额
+
+`magpie quota` 按 Key 展示本月各单位用量及人民币标准价预估费用。统计按上海时区计算，不含资源包和折扣抵扣，实际应付金额以账单为准。详见[七牛云预估账单](https://developer-doc.qiniu.com/products/aitokenapi/usage-billing-api/1-new-billing-api)。
+
+账户可用余额需要独立的[财务查询授权](https://developer-doc.qiniu.com/account/0-financial-external-api-documentation)。按用量卡片中的数字 Key ID 为 Magpie 进程配置环境变量 `MAGPIE_QINIU_<ID>_AK` 和 `MAGPIE_QINIU_<ID>_SK`。只使用同一账户、具备最小查询权限的凭证。余额反映该财务凭证所属账户，插件无法代为核实两个凭证的归属。未配置时只显示 Key 用量和费用。Magpie 在同一宿主进程加载插件，只有信任所有已启用插件时才应提供财务凭证。
+
+## 安全与运行方式
+
+- Magpie 将 API Key 保存在配置目录的 `plugin-auth.json`。公共模型目录请求不带密钥。
+- 模型服务状态、账单与推理请求使用固定地址 `https://api.qnaigc.com`。财务签名仅用于 `https://api.qiniu.com` 的余额查询。
+- 媒体任务由插件构造查询路径，下载仅访问允许的结果域名，不携带账号认证头。所有上游请求禁止自动重定向。
+- 目录查询超时为 15 秒。临时失败时保留先前的模型列表。密钥失效时提示重新登录。
 
 ## 开发
 

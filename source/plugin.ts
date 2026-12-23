@@ -1,4 +1,5 @@
-import { catalogEntries, isChatModel, runtimeModel } from "./catalog.ts"
+import { AccountError, accountMessage, accountUsage, readBill, validationError } from "./account.ts"
+import { catalogEntries, isChatModel, isRecord, runtimeModel } from "./catalog.ts"
 import {
   BASE_URL,
   CHAT_SDK,
@@ -8,15 +9,10 @@ import {
   PROVIDER_NAME,
   REQUEST_TIMEOUT_MS,
 } from "./constants.ts"
-import { isAllowedInferenceUrl } from "./security.ts"
-import type {
-  AuthCredential,
-  PluginFetch,
-  PluginHooks,
-  PluginInput,
-  ProviderModelsContext,
-  ProviderState,
-} from "./types.ts"
+import { imageProtocol, imageRequest } from "./image.ts"
+import { isAllowedInferenceUrl, requestUrl } from "./security.ts"
+import type { AuthCredential, PluginFetch, PluginHooks, PluginInput, RuntimeModel } from "./types.ts"
+import { supportsVideo, videoRequest } from "./video.ts"
 
 function resolveApiKey(auth: AuthCredential | null | undefined): string | undefined {
   if (auth?.type !== "api" || typeof auth.key !== "string") return undefined
@@ -29,78 +25,150 @@ function createRequestSignal(signal?: AbortSignal | null): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout
 }
 
+// Concurrent requests can finish in any order. The host cannot infer a partial failure from the last response.
+function fallback(current: Record<string, unknown>) {
+  return Object.defineProperties(
+    { ...current },
+    {
+      [Symbol.for("magpie.fellBack")]: { value: true },
+      [Symbol.for("magpie.fellBackWhy")]: { value: "七牛云目录或账单暂时不可用，请稍后刷新。" },
+    },
+  )
+}
+
 export function createPlugin(input: PluginInput = {}): PluginHooks {
   const request: PluginFetch =
-    typeof input.fetch === "function"
-      ? input.fetch
-      : (url, init) => globalThis.fetch(url as RequestInfo | URL, init)
-
+    input.fetch ?? ((url, init) => globalThis.fetch(url as RequestInfo | URL, init))
   return {
     async config(cfg) {
       cfg.provider ??= {}
-      const current = cfg.provider[PROVIDER] ?? {}
-      cfg.provider[PROVIDER] = {
-        ...current,
-        name: PROVIDER_NAME,
-        npm: CHAT_SDK,
-        api: BASE_URL,
-        models: { ...(current.models ?? {}) },
-      }
+      const provider = (cfg.provider[PROVIDER] ??= {})
+      provider.name ??= PROVIDER_NAME
+      provider.npm ??= CHAT_SDK
+      provider.api ??= BASE_URL
+      provider.models ??= {}
     },
-
     auth: {
       provider: PROVIDER,
       icon: ICON,
-      methods: [{ type: "api", label: "七牛云 API Key", placeholder: "sk-…" }],
-
+      keysUrl: "https://portal.qiniu.com/ai-inference/api-key",
+      methods: input.magpie
+        ? [
+            {
+              type: "api",
+              label: "七牛云 API Key",
+              prompts: [
+                { type: "password", key: "apiKey", message: "七牛云 API Key", validate: validationError },
+              ],
+              async authorize(inputs, { signal } = {}) {
+                const key = typeof inputs?.apiKey === "string" ? inputs.apiKey.trim() : ""
+                try {
+                  await readBill(request, key, signal)
+                  return { type: "success", key }
+                } catch (error) {
+                  signal?.throwIfAborted()
+                  return { type: "failed", error: accountMessage(error) }
+                }
+              },
+            },
+          ]
+        : [{ type: "api", label: "七牛云 API Key", placeholder: "sk-…" }],
+      async usage(getAuth, _provider, { signal } = {}) {
+        return accountUsage(request, resolveApiKey(await getAuth()) ?? "", signal)
+      },
       async loader(getAuth) {
-        const auth = await getAuth()
-        const key = resolveApiKey(auth)
+        const key = resolveApiKey(await getAuth())
         if (!key) return {}
-
         return {
           baseURL: BASE_URL,
           apiKey: key,
-          async fetch(protocolRequest, init = {}) {
-            if (!isAllowedInferenceUrl(protocolRequest)) {
-              throw new Error("拒绝向非七牛云推理地址发送 API Key")
+          async fetch(input, init = {}) {
+            const target = input instanceof Request ? input : requestUrl(input)
+            if (!isAllowedInferenceUrl(target)) throw new Error("拒绝向非七牛云推理地址发送 API Key")
+            const path = new URL(requestUrl(target)).pathname
+            const video = path === "/v1/videos" || path.startsWith("/v1/videos/")
+            const image = path === "/v1/images/generations" || path === "/v1/images/edits"
+            if (video || image) {
+              const req = new Request(target, init)
+              const relay = { request, key, signal: req.signal }
+              return video ? videoRequest(relay, req) : imageRequest(relay, req)
             }
-            const headers = new Headers(init.headers)
+            const headers = new Headers(
+              init.headers ?? (input instanceof Request ? input.headers : undefined),
+            )
             headers.set("authorization", `Bearer ${key}`)
             headers.delete("x-api-key")
             headers.delete("x-goog-api-key")
-            return request(protocolRequest, { ...init, headers, redirect: "error" })
+            return request(target, {
+              ...init,
+              headers,
+              redirect: "error",
+            })
           },
         }
       },
     },
-
     provider: {
       id: PROVIDER,
-      async models(provider: ProviderState = {}, context: ProviderModelsContext = {}) {
+      async models(provider = {}, { auth, signal } = {}) {
         const current = provider.models ?? {}
-        const { auth, signal } = context
-        if (!resolveApiKey(auth)) return current
-
+        const key = resolveApiKey(auth)
+        if (!key) return current
+        const invalid = validationError(key)
+        if (invalid) throw Object.assign(new Error(invalid), { signIn: "expired" })
+        const options = {
+          method: "GET",
+          redirect: "error" as const,
+          signal: createRequestSignal(signal),
+        }
         try {
-          const response = await request(MARKET_URL, {
-            method: "GET",
-            headers: { accept: "application/json" },
-            redirect: "error",
-            signal: createRequestSignal(signal),
-          })
-          if (!response.ok) return current
-
-          const listed = catalogEntries(await response.json()).filter(isChatModel)
-          if (!listed.length) return current
-          return Object.fromEntries(
-            listed.map((item) => {
-              const model = runtimeModel(item)
-              return [model.id, model]
-            }),
+          const [market, account, bill] = await Promise.allSettled([
+            request(MARKET_URL, { ...options, headers: { accept: "application/json" } }),
+            request(BASE_URL + "/models", { ...options, headers: { authorization: "Bearer " + key } }),
+            readBill(request, key, options.signal),
+          ])
+          signal?.throwIfAborted()
+          // The public /models endpoint can succeed even for a revoked key.
+          const list = account.status === "fulfilled" ? account.value : undefined
+          const failure =
+            bill.status === "rejected" && bill.reason instanceof AccountError ? bill.reason : undefined
+          if (failure?.signIn === "expired") throw failure
+          if (list?.status === 401)
+            throw Object.assign(new Error("七牛云密钥无效，请重新登录。"), { signIn: "expired" })
+          if (list?.status === 403 || failure?.forbidden) return {}
+          if (bill.status === "rejected" || market.status === "rejected" || !market.value.ok || !list?.ok)
+            return fallback(current)
+          const entries = catalogEntries(await market.value.json())
+          const models = await list.json()
+          if (
+            !entries.some(
+              (item) => isRecord(item.architecture) && Array.isArray(item.architecture.output_modalities),
+            ) ||
+            !Array.isArray(models?.data)
           )
-        } catch {
-          return current
+            return fallback(current)
+          // /models reports service status for a subset of text models. It omits media entirely.
+          const unavailable = new Set<string>()
+          for (const item of models.data) {
+            if (item?.service_status === "unavailable") unavailable.add(item.id)
+          }
+          const listed: Record<string, RuntimeModel> = {}
+          for (const item of entries) {
+            const id = item.id
+            if (Object.hasOwn(Object.prototype, id) || item.private || unavailable.has(id)) continue
+            if (typeof item.retirement_at === "string" && Date.parse(item.retirement_at) <= Date.now())
+              continue
+            const outputs = isRecord(item.architecture) && item.architecture.output_modalities
+            if (!Array.isArray(outputs)) continue
+            const image = outputs.includes("image") && !!imageProtocol(id)
+            const video = outputs.includes("video") && supportsVideo(id)
+            if (image || video || isChatModel(item)) listed[id] = runtimeModel(item, image, video)
+          }
+          return listed
+        } catch (error) {
+          signal?.throwIfAborted()
+          if (isRecord(error) && error.signIn === "expired") throw error
+          return fallback(current)
         }
       },
     },

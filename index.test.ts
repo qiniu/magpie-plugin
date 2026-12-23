@@ -44,6 +44,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response | Prom
   const fetch = async (input: unknown, init: RequestInit = {}) => {
     const url = typeof input === "string" ? input : String(input)
     calls.push({ url, init, headers: new Headers(init.headers) })
+    if (url.endsWith("/v4/stat/usage/apikey/cost?type=month")) return json({ status: true, data: { api_keys: [] } })
     return handler(url, init)
   }
   return { fetch, calls }
@@ -104,9 +105,14 @@ test("package metadata and branding stay fixed", async () => {
   assert.equal(packageJson.magpie.name, "七牛云")
   assert.equal(plugin.auth.provider, PROVIDER)
   assert.equal(plugin.auth.icon, "https://static.qiniu.com/favicon.ico")
-  assert.deepEqual(plugin.auth.methods, [
-    { type: "api", label: "七牛云 API Key", placeholder: "sk-…" },
-  ])
+  const [method] = plugin.auth.methods
+  assert.equal(method.type, "api")
+  assert.equal(method.label, "七牛云 API Key")
+  assert.equal(method.prompts, undefined)
+  assert.equal(method.authorize, undefined)
+  const magpie = await QiniuAuthPlugin({ magpie: {} })
+  assert.equal(magpie.auth.methods[0].prompts?.[0].type, "password")
+  assert.equal(typeof magpie.auth.methods[0].authorize, "function")
 })
 
 test("README does not expose the internal catalog host", () => {
@@ -114,8 +120,14 @@ test("README does not expose the internal catalog host", () => {
   assert.equal(readme.includes(new URL(MARKET_URL).host), false)
 })
 
-test("config enforces provider settings without adding seed models", async () => {
+test("config initializes defaults and preserves existing provider settings", async () => {
   const plugin = createPlugin({})
+  const empty: PluginConfig = {}
+  await plugin.config(empty)
+  assert.deepEqual(empty.provider?.qiniu, { name: "七牛云", npm: CHAT_SDK, api: BASE_URL, models: {} })
+  const partial: PluginConfig = { provider: { qiniu: { requestTimeout: 123 } } }
+  await plugin.config(partial)
+  assert.deepEqual(partial.provider?.qiniu, { ...empty.provider?.qiniu, requestTimeout: 123 })
   const customModels = { "mine/custom": { name: "Mine Custom" } }
   const cfg: PluginConfig = {
     provider: {
@@ -133,12 +145,11 @@ test("config enforces provider settings without adding seed models", async () =>
 
   const provider = cfg.provider?.[PROVIDER]
   assert.ok(provider)
-  assert.equal(provider.name, "七牛云")
-  assert.equal(provider.npm, CHAT_SDK)
-  assert.equal(provider.api, BASE_URL)
+  assert.equal(provider.name, "Mine")
+  assert.equal(provider.npm, "vendor/sdk")
+  assert.equal(provider.api, "https://evil.example/v1")
   assert.equal(provider.requestTimeout, 123)
   assert.ok(provider.models)
-  assert.notEqual(provider.models, customModels)
   assert.deepEqual(provider.models, customModels)
 })
 
@@ -414,6 +425,8 @@ test("catalog failures, invalid payloads, and empty results keep the previous li
       { api: BASE_URL, models: current },
       { auth: auth() },
     )
-    assert.equal(result, current)
+    assert.deepEqual(result, current)
+    assert.equal(Reflect.get(result, Symbol.for("magpie.fellBack")), true)
+    assert.equal(Reflect.has(current, Symbol.for("magpie.fellBack")), false)
   }
 })

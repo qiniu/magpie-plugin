@@ -1,7 +1,7 @@
 import { BASE_URL, CHAT_SDK, PROVIDER } from "./constants.ts"
 import type { MarketModel, RuntimeModel } from "./types.ts"
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
@@ -69,9 +69,24 @@ function modelLimits(item: MarketModel) {
   return { context, output }
 }
 
-export function runtimeModel(item: MarketModel): RuntimeModel {
+// Magpie converts reference URLs into file data before the plugin receives them.
+const urlOnlyInputs = new Set([
+  "kling/kling-image-4.0",
+  "kling/kling-video-4.0",
+  "kling/kling-video-4.0-flash",
+  "minimax/minimax-h3",
+  "minimax/minimax-h3-max",
+  "sandai/magi-2",
+])
+
+export function runtimeModel(item: MarketModel, image = false, video = false): RuntimeModel {
   const id = item.id.trim()
   const flags = modelFlags(item)
+  const text = !image && !video
+  if (!text) {
+    flags.reasoning = flags.toolcall = false
+    flags.input = { text: true, image: !urlOnlyInputs.has(id), video: false, audio: false, pdf: false }
+  }
   const attachment =
     flags.input.image || flags.input.audio || flags.input.video || flags.input.pdf
 
@@ -86,12 +101,12 @@ export function runtimeModel(item: MarketModel): RuntimeModel {
     cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
     limit: modelLimits(item),
     capabilities: {
-      temperature: !flags.reasoning,
+      temperature: text && !flags.reasoning,
       reasoning: flags.reasoning,
       attachment,
       toolcall: flags.toolcall,
       input: flags.input,
-      output: { text: true, image: false, audio: false, video: false, pdf: false },
+      output: { text, image, audio: false, video, pdf: false },
       interleaved: false,
     },
     release_date: "",

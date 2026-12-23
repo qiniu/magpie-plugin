@@ -12,7 +12,8 @@ export function isChatModel(item: MarketModel): boolean {
   const leaf = id.split("/").pop() ?? ""
   if (/(?:^|[-_.])decisions?(?:$|[-_.])/i.test(leaf)) return false
 
-  const outputs = item.architecture?.output_modalities
+  const architecture = isRecord(item.architecture) ? item.architecture : {}
+  const outputs = architecture.output_modalities
   if (
     !Array.isArray(outputs) ||
     outputs.length !== 1 ||
@@ -29,7 +30,11 @@ export function isChatModel(item: MarketModel): boolean {
 }
 
 function modelFlags(item: MarketModel) {
-  const architecture = item.architecture ?? {}
+  const architecture = isRecord(item.architecture) ? item.architecture : {}
+  const functionCalling = isRecord(architecture.function_calling)
+    ? architecture.function_calling
+    : {}
+  const reasoning = isRecord(architecture.reasoning) ? architecture.reasoning : {}
   const inputs = new Set(
     (Array.isArray(architecture.input_modalities) ? architecture.input_modalities : []).map(
       (value) => String(value).toLowerCase(),
@@ -37,8 +42,8 @@ function modelFlags(item: MarketModel) {
   )
 
   return {
-    reasoning: architecture.reasoning?.supported === true,
-    toolcall: architecture.function_calling?.supported === true,
+    reasoning: reasoning.supported === true,
+    toolcall: functionCalling.supported === true,
     input: {
       text: inputs.has("text"),
       image: inputs.has("image"),
@@ -55,7 +60,7 @@ function positiveInteger(value: unknown): number {
 }
 
 function modelLimits(item: MarketModel) {
-  const constraints = item.model_constraints ?? {}
+  const constraints = isRecord(item.model_constraints) ? item.model_constraints : {}
   const context = positiveInteger(constraints.context_length)
   let output =
     positiveInteger(constraints.max_completion_tokens) ||
@@ -98,11 +103,15 @@ export function catalogEntries(body: unknown): MarketModel[] {
   if (!isRecord(body) || !Array.isArray(body.data)) return []
 
   const seen = new Set<string>()
-  return body.data.filter((item): item is MarketModel => {
-    if (!isRecord(item) || typeof item.id !== "string") return false
+  const entries: MarketModel[] = []
+
+  for (const item of body.data) {
+    if (!isRecord(item) || typeof item.id !== "string") continue
     const id = item.id.trim()
-    if (!id || seen.has(id)) return false
+    if (!id || seen.has(id)) continue
     seen.add(id)
-    return true
-  })
+    entries.push({ ...item, id })
+  }
+
+  return entries
 }

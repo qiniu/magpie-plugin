@@ -10,12 +10,24 @@ import {
 } from "./constants.ts"
 import { isAllowedInferenceUrl } from "./security.ts"
 import type {
+  AuthCredential,
   PluginFetch,
   PluginHooks,
   PluginInput,
   ProviderModelsContext,
   ProviderState,
 } from "./types.ts"
+
+function resolveApiKey(auth: AuthCredential | null | undefined): string | undefined {
+  if (auth?.type !== "api" || typeof auth.key !== "string") return undefined
+  const key = auth.key.trim()
+  return key || undefined
+}
+
+function createRequestSignal(signal?: AbortSignal | null): AbortSignal {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
 
 export function createPlugin(input: PluginInput = {}): PluginHooks {
   const request: PluginFetch =
@@ -43,11 +55,9 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
 
       async loader(getAuth) {
         const auth = await getAuth()
-        if (auth?.type !== "api" || typeof auth.key !== "string" || !auth.key.trim()) {
-          return {}
-        }
+        const key = resolveApiKey(auth)
+        if (!key) return {}
 
-        const key = auth.key.trim()
         return {
           baseURL: BASE_URL,
           apiKey: key,
@@ -70,22 +80,25 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
       async models(provider: ProviderState = {}, context: ProviderModelsContext = {}) {
         const current = provider.models ?? {}
         const { auth, signal } = context
-        if (auth?.type !== "api" || typeof auth.key !== "string" || !auth.key.trim()) {
-          return current
-        }
+        if (!resolveApiKey(auth)) return current
 
         try {
           const response = await request(MARKET_URL, {
             method: "GET",
             headers: { accept: "application/json" },
             redirect: "error",
-            signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            signal: createRequestSignal(signal),
           })
           if (!response.ok) return current
 
           const listed = catalogEntries(await response.json()).filter(isChatModel)
           if (!listed.length) return current
-          return Object.fromEntries(listed.map((item) => [item.id, runtimeModel(item)]))
+          return Object.fromEntries(
+            listed.map((item) => {
+              const model = runtimeModel(item)
+              return [model.id, model]
+            }),
+          )
         } catch {
           return current
         }

@@ -13,6 +13,7 @@ import type { PluginHooks, PluginInput } from "./source/types.ts"
 export const QiniuAuthPlugin = async (input: PluginInput = {}): Promise<PluginHooks> =>
   createPlugin(input)
 
+// Magpie calls every exported function, so test helpers stay inside this object.
 export const _internal = {
   PROVIDER,
   PROVIDER_NAME,

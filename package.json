@@ -34,7 +34,7 @@
   "scripts": {
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
-    "test": "node --test index.test.ts",
+    "test": "node --test index.test.ts media.test.ts",
     "check": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {
@@ -51,9 +51,8 @@
     "name": "七牛云",
     "icon": "https://static.qiniu.com/favicon.ico",
     "summary": {
-      "zh": "七牛云模型供应商：API Key 登录与动态模型目录。",
-      "en": "Qiniu model provider for Magpie with API-key sign-in and dynamic model discovery."
+      "zh": "七牛云对话、图片与视频生成，支持按密钥查看用量和预估费用。",
+      "en": "Qiniu chat, image and video generation with per-key usage and estimated costs."
     }
   }
 }
-

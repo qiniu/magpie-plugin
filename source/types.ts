@@ -1,6 +1,7 @@
 export type PluginFetch = (input: unknown, init?: RequestInit) => Promise<Response>
 
 export interface PluginInput {
+  magpie?: object
   fetch?: PluginFetch
 }
 
@@ -20,7 +21,17 @@ export interface LoadedAuth {
 export interface AuthMethod {
   type: "api"
   label: string
-  placeholder: string
+  placeholder?: string
+  prompts?: {
+    type: "password"
+    key: string
+    message: string
+    validate: (key: unknown) => string | undefined
+  }[]
+  authorize?: (
+    inputs: { apiKey?: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<{ type: "failed"; error: string } | { type: "success"; key: string }>
 }
 
 export interface ProviderConfig {
@@ -97,6 +108,8 @@ export interface RuntimeModel {
 }
 
 export interface MarketModel {
+  private?: unknown
+  retirement_at?: unknown
   id: string
   name?: unknown
   model_constraints?: unknown
@@ -110,6 +123,9 @@ export interface PluginHooks {
     provider: string
     icon: string
     methods: AuthMethod[]
+    keysUrl: string
+    usage: (getAuth: GetAuth, provider?: unknown, options?: { signal?: AbortSignal }) =>
+      ReturnType<typeof import("./account.ts").accountUsage>
     loader: (getAuth: GetAuth) => Promise<LoadedAuth>
   }
   provider: {

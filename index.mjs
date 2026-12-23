@@ -8,83 +8,6 @@ const REQUEST_TIMEOUT_MS = 15_000
 const FELL_BACK = Symbol.for("magpie.fellBack")
 const FELL_BACK_WHY = Symbol.for("magpie.fellBackWhy")
 
-// Shown before sign-in. After sign-in, provider.models replaces this list with
-// the live catalog from MARKET_URL.
-const SEED_MODELS = Object.freeze([
-  {
-    id: "anthropic/claude-opus-5-6",
-    name: "Claude-Opus-5.6",
-    context: 1_000_000,
-    output: 128_000,
-    inputs: ["text", "image", "file"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "anthropic/claude-sonnet-5-6",
-    name: "Claude-Sonnet-5.6",
-    context: 1_000_000,
-    output: 128_000,
-    inputs: ["text", "image", "file"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "openai/gpt-6.3-astra",
-    name: "GPT-6.3-Astra",
-    context: 1_050_000,
-    output: 128_000,
-    inputs: ["text", "image", "audio"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "deepseek/deepseek-v4.1-flash-1214",
-    name: "DeepSeek-V4.1-Flash-1214",
-    context: 1_000_000,
-    output: 384_000,
-    inputs: ["text", "image"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "qwen/qwen4-max",
-    name: "Qwen4-Max",
-    context: 1_000_000,
-    output: 393_000,
-    inputs: ["text", "image"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "moonshotai/kimi-k3.1-pro",
-    name: "Kimi-K3.1-Pro",
-    context: 1_048_576,
-    output: 1_048_576,
-    inputs: ["text", "image"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "z-ai/glm-5.4",
-    name: "GLM-5.4",
-    context: 1_000_000,
-    output: 128_000,
-    inputs: ["text", "image", "video", "file"],
-    reasoning: true,
-    tools: true,
-  },
-  {
-    id: "x-ai/grok-4.7",
-    name: "Grok-4.7",
-    context: 500_000,
-    output: 128_000,
-    inputs: ["text", "image"],
-    reasoning: true,
-    tools: true,
-  },
-])
-
 function normalizeModality(value) {
   const modality = String(value ?? "").toLowerCase()
   return modality === "pdf" ? "file" : modality
@@ -184,29 +107,6 @@ function displayName(id) {
 
 function modelName(item) {
   return typeof item?.name === "string" && item.name.trim() ? item.name.trim() : displayName(item.id)
-}
-
-function inputModalityList(flags) {
-  const out = ["text"]
-  if (flags.input.image) out.push("image")
-  if (flags.input.audio) out.push("audio")
-  if (flags.input.video) out.push("video")
-  if (flags.input.pdf) out.push("pdf")
-  return out
-}
-
-function configModel(item) {
-  const flags = modelFlags(item)
-  return {
-    id: item.id,
-    name: modelName(item),
-    limit: modelLimits(item),
-    reasoning: flags.reasoning,
-    tool_call: flags.toolcall,
-    attachment: flags.input.image || flags.input.audio || flags.input.video || flags.input.pdf,
-    temperature: !flags.reasoning,
-    modalities: { input: inputModalityList(flags), output: ["text"] },
-  }
 }
 
 function runtimeModel(item) {
@@ -339,10 +239,7 @@ function createPlugin(input = {}) {
         name: PROVIDER_NAME,
         npm: CHAT_SDK,
         api: BASE_URL,
-        models: {
-          ...Object.fromEntries(SEED_MODELS.map((item) => [item.id, configModel(item)])),
-          ...(current.models ?? {}),
-        },
+        models: { ...(current.models ?? {}) },
       }
     },
 
@@ -440,14 +337,12 @@ export const _internal = {
   CHAT_SDK,
   BASE_URL,
   MARKET_URL,
-  SEED_MODELS,
   FELL_BACK,
   FELL_BACK_WHY,
   createPlugin,
   isChatModel,
   chatModels,
   runtimeModel,
-  configModel,
   isAllowedInferenceUrl,
 }
 

@@ -7,6 +7,7 @@
 - 使用七牛云 API Key 登录，密钥由 Magpie 保存到自己的 `plugin-auth.json`。
 - 推理请求固定发送到 `https://api.qnaigc.com/v1`。
 - 模型目录固定读取 `https://api.modelink.ai/v1/market/models`，目录请求不携带 API Key。
+- 不内置种子模型，登录后完全从模型目录动态加载。
 - 目录中的模型名称、上下文长度、最大输出和输入模态直接映射到 Magpie。
 - 根据目录中的 `architecture` 字段映射工具调用、深度思考和图片/音频/视频/文件输入能力。
 - 只展示文本输出且声明支持 OpenAI 协议的对话模型。
@@ -61,7 +62,7 @@ qiniu/qwen/qwen4-max
 qiniu/moonshotai/kimi-k3.1-pro
 ```
 
-登录前会显示一小份冷启动模型；登录后由固定模型目录的实时结果替换。插件统一使用 OpenAI 兼容的 Chat Completions 协议，由 Magpie 在 Chat Completions、Responses、Anthropic Messages 和 Gemini 请求之间转换。
+模型列表完全来自固定模型目录，不包含插件内置的种子模型。插件统一使用 OpenAI 兼容的 Chat Completions 协议，由 Magpie 在 Chat Completions、Responses、Anthropic Messages 和 Gemini 请求之间转换。
 
 ## 模型能力说明
 

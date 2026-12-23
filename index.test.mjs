@@ -11,7 +11,6 @@ const {
   CHAT_SDK,
   BASE_URL,
   MARKET_URL,
-  SEED_MODELS,
   FELL_BACK,
   FELL_BACK_WHY,
   createPlugin,
@@ -94,7 +93,7 @@ test("endpoints are fixed and user-facing branding is only 七牛云", async () 
   assert.doesNotMatch(visible, /Modelink|海外|国内|中国大陆|混合/i)
 })
 
-test("config fixes the provider name, protocol, inference endpoint, and seed models", async () => {
+test("config fixes branding and endpoints without adding built-in seed models", async () => {
   const plugin = await createPlugin({})
   const cfg = {
     provider: {
@@ -111,9 +110,8 @@ test("config fixes the provider name, protocol, inference endpoint, and seed mod
   assert.equal(provider.name, "七牛云")
   assert.equal(provider.npm, CHAT_SDK)
   assert.equal(provider.api, BASE_URL)
+  assert.deepEqual(Object.keys(provider.models), ["mine/custom"])
   assert.equal(provider.models["mine/custom"].name, "Mine Custom")
-  assert.equal(provider.models["openai/gpt-6.3-astra"].limit.context, 1_050_000)
-  assert.equal(Object.keys(provider.models).length, SEED_MODELS.length + 1)
 })
 
 test("loader sends the API key only to the fixed inference origin", async () => {

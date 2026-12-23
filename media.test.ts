@@ -350,3 +350,17 @@ test("video limits follow each route and URL-only routes reject embedded files b
   assert.equal((await run(seed, 30)).status, 200)
   assert.equal(JSON.parse(String(calls[0].init.body)).duration, "30")
 })
+
+test("a public catalog outage cannot hide account rejection", async () => {
+  for (const status of [401, 403]) {
+    const plugin = await QiniuAuthPlugin({
+      fetch: async (url) => {
+        if (url === MARKET_URL) throw new Error("catalog offline")
+        return json({}, status)
+      },
+    })
+    const refresh = plugin.provider.models({ models: { cached: {} } }, { auth: await auth() })
+    if (status === 401) await assert.rejects(refresh, { signIn: "expired" })
+    else assert.deepEqual(await refresh, {})
+  }
+})

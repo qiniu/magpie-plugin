@@ -6,7 +6,7 @@
 
 - API Key 登录。
 - 推理请求固定发送到 `https://api.qnaigc.com/v1`。
-- 模型列表固定读取 `https://api.modelink.ai/v1/market/models`，目录请求不携带 API Key。
+- 模型列表固定从七牛云模型目录接口读取，目录请求不携带 API Key。
 - 只保留文本输出、支持 OpenAI 协议且非决策类的对话模型。
 - 统一使用 OpenAI 兼容的 Chat Completions 协议。
 - 拒绝向非七牛云推理地址发送 API Key。

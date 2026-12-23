@@ -4,7 +4,7 @@ import test from "node:test"
 
 import * as pluginModule from "./index.ts"
 import { QiniuAuthPlugin, _internal } from "./index.ts"
-import type { MarketModel, PluginConfig } from "./src/types.ts"
+import type { MarketModel, PluginConfig } from "./source/types.ts"
 
 const {
   PROVIDER,

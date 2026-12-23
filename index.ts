@@ -4,11 +4,11 @@ import {
   MARKET_URL,
   PROVIDER,
   PROVIDER_NAME,
-} from "./src/constants.ts"
-import { catalogEntries, isChatModel, runtimeModel } from "./src/catalog.ts"
-import { createPlugin } from "./src/plugin.ts"
-import { isAllowedInferenceUrl } from "./src/security.ts"
-import type { PluginHooks, PluginInput } from "./src/types.ts"
+} from "./source/constants.ts"
+import { catalogEntries, isChatModel, runtimeModel } from "./source/catalog.ts"
+import { createPlugin } from "./source/plugin.ts"
+import { isAllowedInferenceUrl } from "./source/security.ts"
+import type { PluginHooks, PluginInput } from "./source/types.ts"
 
 export const QiniuAuthPlugin = async (input: PluginInput = {}): Promise<PluginHooks> =>
   createPlugin(input)

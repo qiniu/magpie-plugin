@@ -131,6 +131,8 @@ const sizes = new Map([
   ["720x1280", ["9:16", "720p"]],
   ["1920x1080", ["16:9", "1080p"]],
   ["1080x1920", ["9:16", "1080p"]],
+  ["2560x1440", ["16:9", "2K"]],
+  ["1440x2560", ["9:16", "2K"]],
   ["3840x2160", ["16:9", "4k"]],
   ["2160x3840", ["9:16", "4k"]],
 ])
@@ -171,17 +173,22 @@ function submission(body: Record<string, unknown>, route: Route, model: string) 
   ) {
     return problem("此型号需要公网图片 URL，不支持内嵌图片。")
   }
-  if (
-    family === "minimax" &&
-    resolution &&
-    resolution !== "768p" &&
-    !(resolution === "480p" && model.endsWith("-max"))
-  ) {
-    return problem("MiniMax H3 可使用 1366x768 或 768x1366，H3 Max 还支持 480p。")
+  if (resolution && family === "minimax") {
+    const allowed = model.endsWith("-max") ? ["480p", "768p"] : ["768p", "2K"]
+    if (!allowed.includes(resolution)) return problem("此型号支持的分辨率为 " + allowed.join("、"))
   }
+  if (resolution === "2K" && family !== "minimax" && model !== "vidu/viduq4-preview")
+    return problem("此型号不支持 2K。")
+  if (resolution && model === "kling/kling-video-4.5-preview" && !["480p", "1080p"].includes(resolution))
+    return problem("可灵 4.5 Preview 仅支持 480p 或 1080p。")
   if (resolution === "768p" && family !== "minimax") return problem("此型号不支持 768p。")
   if (family === "magi") {
     if (resolution && resolution !== "1080p") return problem("MAGI-2 仅支持 1080p。")
+    if (
+      images.length > 10 ||
+      (frame ? [frame] : images).some((url) => !url.startsWith("https://") || url.length > 8192)
+    )
+      return problem("MAGI-2 需要最多 10 张公网 HTTPS 图片，每个链接不超过 8192 个字符。")
     const content: object[] = [{ type: "text", text: prompt }]
     for (const url of frame ? [frame] : images) {
       content.push({ type: "image_url", role: frame ? "first_frame" : "reference_image", image_url: { url } })
@@ -268,7 +275,7 @@ export async function videoRequest(relay: Relay, req: Request) {
     return problem("视频任务 ID 不匹配。", 502)
   if (content) {
     const url = resultUrl(native ? data?.content?.video_url : data?.video?.url)
-    if (!url) return problem("未获取到可信的视频下载地址。", 502)
+    if (!url) return problem("视频下载地址未通过验证。请保留任务编号，避免重复生成。", 502)
     return relay.request(url, { signal: relay.signal, redirect: "error" })
   }
   const video = { id: jobId(model, id), model, object: "video" }

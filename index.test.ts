@@ -44,6 +44,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response | Prom
   const fetch = async (input: unknown, init: RequestInit = {}) => {
     const url = typeof input === "string" ? input : String(input)
     calls.push({ url, init, headers: new Headers(init.headers) })
+    if (url.endsWith("/v4/stat/usage/apikey/cost?type=month")) return json({ status: true, data: { api_keys: [] } })
     return handler(url, init)
   }
   return { fetch, calls }
@@ -120,6 +121,9 @@ test("config initializes defaults and preserves existing provider settings", asy
   const empty: PluginConfig = {}
   await plugin.config(empty)
   assert.deepEqual(empty.provider?.qiniu, { name: "七牛云", npm: CHAT_SDK, api: BASE_URL, models: {} })
+  const partial: PluginConfig = { provider: { qiniu: { requestTimeout: 123 } } }
+  await plugin.config(partial)
+  assert.deepEqual(partial.provider?.qiniu, { ...empty.provider?.qiniu, requestTimeout: 123 })
   const customModels = { "mine/custom": { name: "Mine Custom" } }
   const cfg: PluginConfig = {
     provider: {

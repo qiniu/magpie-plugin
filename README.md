@@ -25,7 +25,7 @@ magpie plugin add ./magpie-plugin
 
 ## 登录和模型选择
 
-使用正式的 `sk-` 密钥。登录会查询该 Key 的本月预估账单，验证成功才保存。临时 Key 无法查询账单。刷新目录与查询用量不生成内容。
+使用正式的 `sk-` 密钥。登录和刷新模型目录时会查询该 Key 的本月预估账单，登录验证成功才保存。临时 Key 无法查询账单。刷新目录与查询用量不生成内容。
 
 ```sh
 magpie plugin login qiniu
@@ -62,7 +62,9 @@ magpie tool generate_video --model qiniu/bytedance/doubao-seedance-2-0-fast-2601
 | 视频 | Doubao 和 Dreamina Seedance 2.0（含 Fast、Mini）、2.5（含 Flash）、2.6，可灵、Veo 3.1、Vidu、MiniMax H3、Wan 3.0、HappyWan | Fal 队列 |
 | 视频 | MAGI-2 | 火山格式异步任务 |
 
-模型从目录动态加载。插件按型号区分纯文字提示、首帧和多图参考。Vidu Q2 Pro/Turbo、Q3 标准版、Q4 Preview 需要图片。部分接口只接受公网图片 URL，例如可灵 Image 4.0、可灵 Video 4.0 / Flash 和 MiniMax H3 视频。Magpie 将文件转换成内嵌数据时，这些接口无法直接使用该文件。插件不会替用户将本地文件上传到公共图床。时长、画幅和分辨率受所选模型限制。例如 Seedance 2.0 支持 4–15 秒，2.5 和 2.6 支持 4–30 秒。可查阅[图片接口](https://docs.modelink.ai/openapi/image)和[视频接口](https://docs.modelink.ai/openapi/video)。
+模型从目录动态加载。插件按型号区分纯文字提示、首帧和多图参考。Vidu Q2 Pro/Turbo、Q3 标准版、Q4 Preview 需要图片。部分接口只接受公网图片 URL，例如可灵 Image 4.0、可灵 Video 4.0 / Flash 和 MiniMax H3 视频。MAGI-2 的图片链接必须是公网 HTTPS 地址。Magpie 将文件转换成内嵌数据时，这些接口无法直接使用该文件。插件不会替用户将本地文件上传到公共图床。时长、画幅和分辨率受所选模型限制。例如 Seedance 2.0 支持 4–15 秒，2.5 和 2.6 支持 4–30 秒。可查阅[图片接口](https://docs.modelink.ai/openapi/image)和[视频接口](https://docs.modelink.ai/openapi/video)。
+
+Gemini 和可灵使用宽高比控制图片构图，常用尺寸 `1792x1024` 和 `1024x1792` 会分别映射为 `16:9` 和 `9:16`，实际像素数由模型决定。
 
 ## 用量与余额
 

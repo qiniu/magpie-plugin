@@ -1,4 +1,4 @@
-import { accountMessage, accountUsage, readBill, validationError } from "./account.ts"
+import { AccountError, accountMessage, accountUsage, readBill, validationError } from "./account.ts"
 import { catalogEntries, isChatModel, isRecord, runtimeModel } from "./catalog.ts"
 import {
   BASE_URL,
@@ -31,7 +31,11 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
   return {
     async config(cfg) {
       cfg.provider ??= {}
-      cfg.provider[PROVIDER] ??= { name: PROVIDER_NAME, npm: CHAT_SDK, api: BASE_URL, models: {} }
+      const provider = (cfg.provider[PROVIDER] ??= {})
+      provider.name ??= PROVIDER_NAME
+      provider.npm ??= CHAT_SDK
+      provider.api ??= BASE_URL
+      provider.models ??= {}
     },
     auth: {
       provider: PROVIDER,
@@ -66,21 +70,24 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
           baseURL: BASE_URL,
           apiKey: key,
           async fetch(input, init = {}) {
-            if (!isAllowedInferenceUrl(input)) throw new Error("拒绝向非七牛云推理地址发送 API Key")
-            const path = new URL(requestUrl(input)).pathname
-            const req = new Request(input as RequestInfo | URL, init)
-            const relay = { request, key, signal: req.signal }
-            if (path === "/v1/videos" || path.startsWith("/v1/videos/")) return videoRequest(relay, req)
-            if (path === "/v1/images/generations" || path === "/v1/images/edits")
-              return imageRequest(relay, req)
-            const headers = new Headers(req.headers)
+            const target = input instanceof Request ? input : requestUrl(input)
+            if (!isAllowedInferenceUrl(target)) throw new Error("拒绝向非七牛云推理地址发送 API Key")
+            const path = new URL(requestUrl(target)).pathname
+            const video = path === "/v1/videos" || path.startsWith("/v1/videos/")
+            const image = path === "/v1/images/generations" || path === "/v1/images/edits"
+            if (video || image) {
+              const req = new Request(target, init)
+              const relay = { request, key, signal: req.signal }
+              return video ? videoRequest(relay, req) : imageRequest(relay, req)
+            }
+            const headers = new Headers(
+              init.headers ?? (input instanceof Request ? input.headers : undefined),
+            )
             headers.set("authorization", `Bearer ${key}`)
             headers.delete("x-api-key")
             headers.delete("x-goog-api-key")
-            return request(req.url, {
-              method: req.method,
-              body: req.body ? await req.arrayBuffer() : undefined,
-              signal: req.signal,
+            return request(target, {
+              ...init,
               headers,
               redirect: "error",
             })
@@ -94,26 +101,39 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
         const current = provider.models ?? {}
         const key = resolveApiKey(auth)
         if (!key) return current
+        const invalid = validationError(key)
+        if (invalid) throw Object.assign(new Error(invalid), { signIn: "expired" })
         const options = {
           method: "GET",
           redirect: "error" as const,
           signal: createRequestSignal(signal),
         }
         try {
-          const [market, account] = await Promise.allSettled([
+          const [market, account, bill] = await Promise.allSettled([
             request(MARKET_URL, { ...options, headers: { accept: "application/json" } }),
             request(BASE_URL + "/models", { ...options, headers: { authorization: "Bearer " + key } }),
+            readBill(request, key, options.signal),
           ])
           signal?.throwIfAborted()
-          if (account.status === "rejected") return current
-          const list = account.value
-          if (list.status === 401)
+          // The public /models endpoint can succeed even for a revoked key.
+          const list = account.status === "fulfilled" ? account.value : undefined
+          const failure =
+            bill.status === "rejected" && bill.reason instanceof AccountError ? bill.reason : undefined
+          if (failure?.signIn === "expired") throw failure
+          if (list?.status === 401)
             throw Object.assign(new Error("七牛云密钥无效，请重新登录。"), { signIn: "expired" })
-          if (list.status === 403) return {}
-          if (market.status === "rejected" || !market.value.ok || !list.ok) return current
+          if (list?.status === 403 || failure?.forbidden) return {}
+          if (bill.status === "rejected" || market.status === "rejected" || !market.value.ok || !list?.ok)
+            return current
           const entries = catalogEntries(await market.value.json())
           const models = await list.json()
-          if (!entries.length || !Array.isArray(models?.data)) return current
+          if (
+            !entries.some(
+              (item) => isRecord(item.architecture) && Array.isArray(item.architecture.output_modalities),
+            ) ||
+            !Array.isArray(models?.data)
+          )
+            return current
           // /models reports service status for a subset of text models. It omits media entirely.
           const unavailable = new Set<string>()
           for (const item of models.data) {

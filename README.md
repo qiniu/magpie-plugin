@@ -46,9 +46,11 @@ qiniu/deepseek/deepseek-v4.1-flash-1214
 ## 开发
 
 ```sh
-npm test
+npm install
 npm run check
 ```
+
+插件使用 TypeScript 源码直接运行，无需构建。Magpie 会通过 Bun 加载 `index.ts`。
 
 ## License
 

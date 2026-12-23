@@ -29,6 +29,7 @@ const bill = () =>
 async function setup(responses: Response[]) {
   const calls: { url: string; headers: Headers; init: RequestInit }[] = []
   const plugin = await QiniuAuthPlugin({
+    magpie: {},
     fetch: async (url, init = {}) => {
       calls.push({ url: String(url), headers: new Headers(init.headers), init })
       const next = responses.shift()
@@ -55,6 +56,7 @@ async function setup(responses: Response[]) {
 test("login checks a standard key and does not echo rejected credentials", async () => {
   const { plugin, calls } = await setup([json({ error: "sk-dummy" }, 401), bill()])
   const [method] = plugin.auth.methods
+  assert.ok(method.authorize)
   assert.equal((await method.authorize({ apiKey: "tk-invalid" })).type, "failed")
   assert.equal(calls.length, 0)
   const failure = await method.authorize({ apiKey: "sk-dummy" })
@@ -185,7 +187,7 @@ test("Gemini and Kling queue images, poll vendor paths and never forward credent
       json({ images: [{ url: "https://aitoken-image.qnaigc.com/a" }] }),
       new Response("png"),
     ])
-    const result = await send("/images/generations", { model, prompt: "boat", size: "1024x1024" })
+    const result = await send("/images/generations", { model, prompt: "boat", size: "2048x2048" })
     assert.equal((await result.json()).data[0].b64_json, "cG5n")
     assert.equal(new URL(calls[0].url).pathname, "/queue/" + path)
     assert.equal(new URL(calls[1].url).pathname, "/queue/" + root + "/requests/a/status")
@@ -382,7 +384,11 @@ test("a successful public list cannot authenticate a revoked key, temporary bill
     const refresh = plugin.provider.models(current, { auth: await auth() })
     if (status === 401) await assert.rejects(refresh, { signIn: "expired" })
     else if (status === 403) assert.deepEqual(await refresh, {})
-    else assert.equal(await refresh, current.models)
+    else {
+      const models = await refresh
+      assert.deepEqual(models, current.models)
+      assert.equal(Reflect.get(models, Symbol.for("magpie.fellBack")), true)
+    }
   }
   const { plugin, calls } = await setup([])
   await assert.rejects(plugin.provider.models(current, { auth: { type: "api", key: "tk-revoked" } }), {
@@ -468,7 +474,7 @@ test("empty billing records are accepted while malformed authentication response
     json({ status: true, data: { api_keys: [{ api_key_id: 789, models: null, total_fee: 1 }] } }),
   ])
   for (const type of ["success", "success", "failed", "failed"]) {
-    assert.equal((await plugin.auth.methods[0].authorize({ apiKey: "sk-dummy" })).type, type)
+    assert.equal((await plugin.auth.methods[0].authorize!({ apiKey: "sk-dummy" })).type, type)
   }
 })
 
@@ -478,4 +484,119 @@ test("chat requests preserve streaming bodies and replace credentials", async ()
   await fetch(BASE_URL + "/chat/completions", { method: "POST", body: stream })
   assert.equal(calls[0].init.body, stream)
   assert.equal(calls[0].headers.get("authorization"), "Bearer sk-dummy")
+})
+
+test("a catalog failure stays marked even after a successful list and bill", async () => {
+  const { plugin } = await setup([json({}, 503), json({ data: [] }), bill()])
+  const current = Object.freeze({ custom: {} })
+  const models = await plugin.provider.models({ models: current }, { auth: await auth() })
+  assert.equal(Reflect.get(models, Symbol.for("magpie.fellBack")), true)
+  assert.ok(Reflect.get(models, Symbol.for("magpie.fellBackWhy")))
+  assert.deepEqual(Object.keys(models), ["custom"])
+  assert.equal(Reflect.has(current, Symbol.for("magpie.fellBack")), false)
+})
+
+test("URL-only models do not advertise file input through Magpie", async () => {
+  const ids = [
+    "kling/kling-image-4.0",
+    "kling/kling-video-4.0",
+    "kling/kling-video-4.0-flash",
+    "minimax/minimax-h3",
+    "minimax/minimax-h3-max",
+    "sandai/magi-2",
+  ]
+  const catalog = ids.map((id, i) => ({
+    id,
+    architecture: { output_modalities: [i === 0 ? "image" : "video"] },
+  }))
+  const { plugin, fetch, calls } = await setup([json({ data: catalog }), json({ data: [] }), bill()])
+  const models = await plugin.provider.models({}, { auth: await auth() })
+  for (const id of ids) {
+    const caps = (models[id] as RuntimeModel).capabilities
+    assert.equal(caps.input.image, false)
+    assert.equal(caps.attachment, false)
+    assert.ok(caps.input.text && (caps.output.image || caps.output.video))
+  }
+  const form = new FormData()
+  form.set("model", ids[0])
+  form.set("prompt", "boat")
+  form.set("image", new Blob(["file"], { type: "image/png" }), "image.png")
+  assert.equal((await fetch(BASE_URL + "/images/edits", { method: "POST", body: form })).status, 400)
+  assert.equal(calls.length, 3)
+})
+
+test("queued images preserve Magpie pixel tiers and ratios rounded to 16 pixels", async () => {
+  for (const [model, size, tier, ratio] of [
+    ["google/gemini-3-pro-image", "1024x1024", "1K", "1:1"],
+    ["google/gemini-3-pro-image", "4096x4096", "4K", "1:1"],
+    ["google/gemini-3.1-flash-image", "1024x688", "1K", "3:2"],
+    ["kling-v3-omni", "2736x4096", "4K", "2:3"],
+    ["kling/kling-image-4.0", "2048x1152", "2K", "16:9"],
+    ["kling-image-o1", "2048x2048", "2K", "1:1"],
+  ]) {
+    const { send, calls } = await setup([json({}, 429)])
+    const res = await send("/images/generations", { model, size, prompt: "boat" })
+    assert.equal(res.status, 429, model)
+    const params = JSON.parse(String(calls[0].init.body))
+    assert.equal(params.resolution, tier)
+    assert.equal(params.aspect_ratio, ratio)
+  }
+  const { send, calls } = await setup([])
+  for (const model of ["kling-image-o1", "google/gemini-3.1-flash-lite-image"]) {
+    assert.equal(
+      (await send("/images/generations", { model, size: "4096x4096", prompt: "boat" })).status,
+      400,
+    )
+  }
+  assert.equal(calls.length, 0)
+})
+
+test("last frames are forwarded with the vendor field or rejected before submission", async () => {
+  const end = "data:image/png;base64,cG5n"
+  for (const [model, field] of [
+    [video, "end_image_url"],
+    ["kling-v2-5-turbo", "tail_image_url"],
+    ["kling-v3", "end_image_url"],
+  ]) {
+    const { send, calls } = await setup([json({ request_id: "test" })])
+    const res = await send("/videos", { model, prompt: "boat", input_reference: pic, last_frame: end })
+    assert.equal(res.status, 200)
+    assert.equal(JSON.parse(String(calls[0].init.body))[field], end)
+  }
+  const { send, calls } = await setup([])
+  for (const fields of [
+    { model: "veo-3.1-generate-001", input_reference: pic },
+    { model: "veo-3.1-generate-001" },
+    { model: video },
+    { model: video, input_reference: pic, last_frame: "file:///a.png" },
+    { model: "kling-video/kling-3.0-turbo", input_reference: pic },
+    { model: "minimax/minimax-h3", input_reference: pic },
+  ]) {
+    assert.equal((await send("/videos", { prompt: "boat", last_frame: end, ...fields })).status, 400)
+  }
+  assert.equal(calls.length, 0)
+})
+
+test("Kling video modes follow resolution and reject unsupported combinations before submission", async () => {
+  for (const [model, size, mode] of [
+    ["kling-v3", "3840x2160", "4k"],
+    ["kling-v3-omni", "2160x3840", "4k"],
+    ["kling-video/kling-3.0-turbo", "1280x720", "standard"],
+    ["kling-v2-6", "1920x1080", "pro"],
+    ["kling-video-o1", "720x1280", "standard"],
+  ]) {
+    const { send, calls } = await setup([json({ request_id: "test" })])
+    assert.equal((await send("/videos", { model, prompt: "boat", size })).status, 200)
+    assert.ok(calls[0].url.endsWith("/" + mode + "/text-to-video"))
+  }
+  const { send, calls } = await setup([])
+  for (const [model, size] of [
+    ["kling-v2-5-turbo", "720x1280"],
+    ["kling-v2-6", "1280x720"],
+    ["kling-video-o1", "3840x2160"],
+    ["kling-v3", "854x480"],
+  ]) {
+    assert.equal((await send("/videos", { model, prompt: "boat", size })).status, 400)
+  }
+  assert.equal(calls.length, 0)
 })

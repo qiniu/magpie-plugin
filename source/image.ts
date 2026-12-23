@@ -13,6 +13,74 @@ const queues = new Map([
   ["kling/kling-image-4.0", "kling/v4"],
 ])
 
+function imageTiers(model: string) {
+  switch (model) {
+    case "google/gemini-3.1-flash-lite-image":
+      return []
+    case "google/gemini-3.1-flash-image":
+      return ["0.5K", "1K", "2K", "4K"]
+    case "google/gemini-nano-banana-3":
+      return ["1K", "2K", "4K", "8K"]
+    case "kling-image-o1":
+      return ["1K", "2K"]
+    case "kling/kling-image-4.0":
+      return ["2K", "4K", "8K"]
+    default:
+      return ["1K", "2K", "4K"]
+  }
+}
+
+const tierByEdge = new Map([
+  [512, "0.5K"],
+  [1024, "1K"],
+  [2048, "2K"],
+  [4096, "4K"],
+  [8192, "8K"],
+])
+
+function imageSize(model: string, size: unknown, resolution: unknown) {
+  const ratios = ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9"]
+  if (!model.startsWith("kling")) {
+    ratios.push("5:4", "4:5")
+    if (model !== "google/gemini-3-pro-image") ratios.push("4:1", "1:4", "8:1", "1:8")
+  }
+  let aspect: string | undefined
+  let tier = resolution === "auto" ? undefined : resolution
+  if (size !== undefined && size !== "auto") {
+    if (typeof size !== "string") return problem("图片尺寸无效。")
+    if (size === "1792x1024") aspect = "16:9"
+    else if (size === "1024x1792") aspect = "9:16"
+    else if (ratios.includes(size)) aspect = size
+    else {
+      const dims = /^(\d+)x(\d+)$/.exec(size)
+      if (!dims) return problem("此型号支持的宽高比为 " + ratios.join("、"))
+      const w = Number(dims[1]),
+        h = Number(dims[2])
+      const edge = Math.max(w, h)
+      if (!w || !h || edge > 8192) return problem("图片尺寸无效。")
+      // Magpie expands the requested tier to pixels, rounding the short edge to a multiple of 16.
+      const inferred = tierByEdge.get(edge)
+      if (tier === undefined) tier = inferred
+      aspect = ratios.find((ratio) => {
+        const [x, y] = ratio.split(":").map(Number)
+        if (w * y === h * x) return true
+        if (!inferred) return false
+        const scale = edge / Math.max(x, y)
+        return Math.round((x * scale) / 16) * 16 === w && Math.round((y * scale) / 16) * 16 === h
+      })
+      if (!aspect) return problem("此型号支持的宽高比为 " + ratios.join("、"))
+    }
+  }
+  if (tier !== undefined) {
+    const allowed = imageTiers(model)
+    if (!allowed.length) return problem("此型号不支持指定分辨率，请使用自动尺寸。")
+    if (typeof tier !== "string" || !allowed.includes(tier.toUpperCase()))
+      return problem("此型号支持的分辨率为 " + allowed.join("、"))
+    tier = tier.toUpperCase()
+  }
+  return { aspect_ratio: aspect, resolution: tier }
+}
+
 export function imageProtocol(model: string) {
   if (queues.has(model)) return "fal"
   if (/^(bytedance\/doubao|byteplus\/dola)-seedream-(5\.0-(pro|flash)|5\.5)$/.test(model)) return "seedream"
@@ -129,36 +197,14 @@ export async function imageRequest(relay: Relay, req: Request) {
   const path = kling ? root + (model === "kling-image-o1" ? "" : operation) : root + (edit ? "/edit" : "")
   const statusRoot = kling ? (root === "kling/v4" ? path : "fal-ai/kling-image") : root
   if (root === "kling/v4" && images.some((url) => url.startsWith("data:"))) {
-    return problem("可灵 Image 4.0 图生图需要公网图片 URL，不支持上传本地图片。")
+    return problem("Magpie 会将参考图转换为内嵌数据，可灵 Image 4.0 在此仅支持文生图。")
   }
   if (!kling && n > 1) return problem("Gemini 每次生成一张图片。")
   const params: Record<string, unknown> = { prompt }
   if (edit) params.image_urls = images
   if (kling) params.num_images = n
-  if (size && size !== "auto") {
-    const dimensions = /^(\d+)x(\d+)$/.exec(String(size))
-    if (dimensions) {
-      const w = Number(dimensions[1]),
-        h = Number(dimensions[2])
-      if (!w || !h || w > 8192 || h > 8192) return problem("图片尺寸无效。")
-      let a = w,
-        b = h
-      while (b) [a, b] = [b, a % b]
-      params.aspect_ratio = `${w / a}:${h / a}`
-    } else if (typeof size === "string" && /^\d+:\d+$/.test(size)) params.aspect_ratio = size
-    else return problem("请填写图片尺寸或宽高比。")
-  }
-  if (params.aspect_ratio) {
-    const ratios = ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9"]
-    if (!kling) {
-      ratios.push("5:4", "4:5")
-      if (model !== "google/gemini-3-pro-image") ratios.push("4:1", "1:4", "8:1", "1:8")
-    }
-    if (size === "1792x1024") params.aspect_ratio = "16:9"
-    if (size === "1024x1792") params.aspect_ratio = "9:16"
-    if (!ratios.includes(String(params.aspect_ratio)))
-      return problem("此型号支持的宽高比为 " + ratios.join("、"))
-  }
-  if (body.resolution && body.resolution !== "auto") params.resolution = body.resolution
+  const dimensions = imageSize(model, size, body.resolution)
+  if (dimensions instanceof Response) return dimensions
+  Object.assign(params, dimensions)
   return queued(relay, path, statusRoot, params)
 }

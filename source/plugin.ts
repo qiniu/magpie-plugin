@@ -25,6 +25,17 @@ function createRequestSignal(signal?: AbortSignal | null): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout
 }
 
+// Concurrent requests can finish in any order. The host cannot infer a partial failure from the last response.
+function fallback(current: Record<string, unknown>) {
+  return Object.defineProperties(
+    { ...current },
+    {
+      [Symbol.for("magpie.fellBack")]: { value: true },
+      [Symbol.for("magpie.fellBackWhy")]: { value: "七牛云目录或账单暂时不可用，请稍后刷新。" },
+    },
+  )
+}
+
 export function createPlugin(input: PluginInput = {}): PluginHooks {
   const request: PluginFetch =
     input.fetch ?? ((url, init) => globalThis.fetch(url as RequestInfo | URL, init))
@@ -41,25 +52,27 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
       provider: PROVIDER,
       icon: ICON,
       keysUrl: "https://portal.qiniu.com/ai-inference/api-key",
-      methods: [
-        {
-          type: "api",
-          label: "七牛云 API Key",
-          prompts: [
-            { type: "password", key: "apiKey", message: "七牛云 API Key", validate: validationError },
-          ],
-          async authorize(inputs, { signal } = {}) {
-            const key = typeof inputs?.apiKey === "string" ? inputs.apiKey.trim() : ""
-            try {
-              await readBill(request, key, signal)
-              return { type: "success", key }
-            } catch (error) {
-              signal?.throwIfAborted()
-              return { type: "failed", error: accountMessage(error) }
-            }
-          },
-        },
-      ],
+      methods: input.magpie
+        ? [
+            {
+              type: "api",
+              label: "七牛云 API Key",
+              prompts: [
+                { type: "password", key: "apiKey", message: "七牛云 API Key", validate: validationError },
+              ],
+              async authorize(inputs, { signal } = {}) {
+                const key = typeof inputs?.apiKey === "string" ? inputs.apiKey.trim() : ""
+                try {
+                  await readBill(request, key, signal)
+                  return { type: "success", key }
+                } catch (error) {
+                  signal?.throwIfAborted()
+                  return { type: "failed", error: accountMessage(error) }
+                }
+              },
+            },
+          ]
+        : [{ type: "api", label: "七牛云 API Key", placeholder: "sk-…" }],
       async usage(getAuth, _provider, { signal } = {}) {
         return accountUsage(request, resolveApiKey(await getAuth()) ?? "", signal)
       },
@@ -124,7 +137,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
             throw Object.assign(new Error("七牛云密钥无效，请重新登录。"), { signIn: "expired" })
           if (list?.status === 403 || failure?.forbidden) return {}
           if (bill.status === "rejected" || market.status === "rejected" || !market.value.ok || !list?.ok)
-            return current
+            return fallback(current)
           const entries = catalogEntries(await market.value.json())
           const models = await list.json()
           if (
@@ -133,7 +146,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
             ) ||
             !Array.isArray(models?.data)
           )
-            return current
+            return fallback(current)
           // /models reports service status for a subset of text models. It omits media entirely.
           const unavailable = new Set<string>()
           for (const item of models.data) {
@@ -155,7 +168,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
         } catch (error) {
           signal?.throwIfAborted()
           if (isRecord(error) && error.signIn === "expired") throw error
-          return current
+          return fallback(current)
         }
       },
     },

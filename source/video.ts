@@ -9,6 +9,7 @@ interface Route {
   frame?: string
   references?: string
   frameKey: string
+  endKey?: string
   min: number
   max: number
 }
@@ -44,12 +45,16 @@ for (const [vendor, series] of [
     const id = [`${vendor}/${series}-seedance`, version.replace(".", "-"), variant, date]
       .filter(Boolean)
       .join("-")
-    add(id, "seedance", root, variant ? root + "/" + variant : root, { max: version === "2.0" ? 15 : 30 })
+    add(id, "seedance", root, variant ? root + "/" + variant : root, {
+      max: version === "2.0" ? 15 : 30,
+      endKey: "end_image_url",
+    })
   }
 }
 for (const series of ["h3", "h3-max"]) {
   add("minimax/minimax-" + series, "minimax", "minimax/" + series, "minimax/" + series, {
     min: series === "h3" ? 4 : 5,
+    endKey: "end_image_url",
   })
 }
 for (const series of ["wan-3.0", "wan-3.0-prime"]) {
@@ -84,6 +89,8 @@ for (const [model, version, frameKey] of [
   const prefix = root + "/" + version + "/pro"
   add(model, "kling", root, prefix, {
     frameKey,
+    endKey:
+      version === "v3/turbo" ? undefined : version === "v2.5-turbo" ? "tail_image_url" : "end_image_url",
     min: 3,
     max: version === "o1" ? 10 : 15,
     references: version.startsWith("o") ? prefix + "/reference-to-video" : undefined,
@@ -93,6 +100,7 @@ for (const version of ["4.0", "4.0-flash", "4.5-preview"]) {
   const root = version === "4.5-preview" ? "kling/v4.5-preview" : "kling/v4"
   add("kling/kling-video-" + version, "kling4", root, root + (version.endsWith("flash") ? "/flash" : ""), {
     frameKey: "start_image_url",
+    endKey: version === "4.0-flash" ? undefined : "end_image_url",
     min: 3,
     max: version === "4.5-preview" ? 45 : version.endsWith("flash") ? 20 : 30,
     ...(version === "4.5-preview" ? { references: undefined } : {}),
@@ -139,14 +147,18 @@ const sizes = new Map([
 
 function submission(body: Record<string, unknown>, route: Route, model: string) {
   const { family } = route
-  const { prompt, input_reference: frame, reference_images: refs, seconds, size } = body
+  const { prompt, input_reference: frame, last_frame: end, reference_images: refs, seconds, size } = body
   if (typeof prompt !== "string" || !prompt.trim()) return problem("请填写视频提示词。")
   if (frame !== undefined && !validImage(frame)) return problem("首帧图片无效。")
+  if (end !== undefined) {
+    if (!validImage(end)) return problem("尾帧图片无效。")
+    if (!frame || !route.endKey) return problem("此型号或输入方式不支持所选尾帧，请检查首尾帧设置。")
+  }
   if (refs !== undefined && (!Array.isArray(refs) || !refs.every(validImage))) return problem("参考图无效。")
   if (frame && refs?.length) return problem("请分别使用首帧或参考图。")
   const images: string[] = refs ? [...refs] : []
   if (frame && !route.frame && route.references) images.push(frame)
-  const action = images.length ? route.references : frame ? route.frame : route.text
+  let action = images.length ? route.references : frame ? route.frame : route.text
   if (!action) return problem("此模型不支持所选输入方式，请检查是否需要首帧或参考图。")
   if (size !== undefined && typeof size !== "string") return problem("视频尺寸无效。")
   if (seconds !== undefined && typeof seconds !== "number" && typeof seconds !== "string")
@@ -169,9 +181,16 @@ function submission(body: Record<string, unknown>, route: Route, model: string) 
   }
   if (
     (family === "minimax" || route.root === "kling/v4") &&
-    [frame, ...images].some((value) => value?.startsWith("data:"))
+    [frame, end, ...images].some((value) => value?.startsWith("data:"))
   ) {
     return problem("此型号需要公网图片 URL，不支持内嵌图片。")
+  }
+  if (resolution && family === "kling") {
+    const standard = model !== "kling-v2-6" && (model !== "kling-v2-5-turbo" || !!frame)
+    const ultra = model === "kling-v3" || model === "kling-v3-omni"
+    if (resolution === "720p" && standard) action = action.replace("/pro/", "/standard/")
+    else if (resolution === "4k" && ultra) action = action.replace("/pro/", "/4k/")
+    else if (resolution !== "1080p") return problem("所选可灵型号或输入方式不支持这一分辨率。")
   }
   if (resolution && family === "minimax") {
     const allowed = model.endsWith("-max") ? ["480p", "768p"] : ["768p", "2K"]
@@ -236,6 +255,7 @@ function submission(body: Record<string, unknown>, route: Route, model: string) 
       params[["minimax", "vidu", "happy"].includes(family) ? "reference_image_urls" : "image_urls"] = images
     }
   } else if (frame) params[route.frameKey] = frame
+  if (end && route.endKey) params[route.endKey] = end
   return { path: "/queue/" + action, params }
 }
 

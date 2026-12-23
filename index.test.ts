@@ -108,7 +108,11 @@ test("package metadata and branding stay fixed", async () => {
   const [method] = plugin.auth.methods
   assert.equal(method.type, "api")
   assert.equal(method.label, "七牛云 API Key")
-  assert.equal(method.prompts[0].type, "password")
+  assert.equal(method.prompts, undefined)
+  assert.equal(method.authorize, undefined)
+  const magpie = await QiniuAuthPlugin({ magpie: {} })
+  assert.equal(magpie.auth.methods[0].prompts?.[0].type, "password")
+  assert.equal(typeof magpie.auth.methods[0].authorize, "function")
 })
 
 test("README does not expose the internal catalog host", () => {
@@ -421,6 +425,8 @@ test("catalog failures, invalid payloads, and empty results keep the previous li
       { api: BASE_URL, models: current },
       { auth: auth() },
     )
-    assert.equal(result, current)
+    assert.deepEqual(result, current)
+    assert.equal(Reflect.get(result, Symbol.for("magpie.fellBack")), true)
+    assert.equal(Reflect.has(current, Symbol.for("magpie.fellBack")), false)
   }
 })

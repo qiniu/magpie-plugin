@@ -19,7 +19,9 @@ for (const file of globSync("build/dist/**/*.d.ts")) {
 const repo = pkg.homepage.split("#")[0]
 for (const file of ["README.md", "README.en.md"]) {
   const readme = readFileSync(file, "utf8")
-  const linked = readme.replace(/\]\((README(?:\.en)?\.md|LICENSE)\)/g, `](${repo}/blob/v${pkg.version}/$1)`)
+  const linked = readme
+    .replaceAll("utm_content=own_github_readme", "utm_content=own_npm_readme")
+    .replace(/\]\((README(?:\.en)?\.md|LICENSE)\)/g, `](${repo}/blob/v${pkg.version}/$1)`)
   writeFileSync(`build/${file}`, linked)
 }
 copyFileSync("LICENSE", "build/LICENSE")

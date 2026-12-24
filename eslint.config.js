@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint"
 
 export default [
   {
-    ignores: ["coverage/**", "node_modules/**"],
+    ignores: ["build/**", "coverage/**", "node_modules/**"],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,

@@ -14,14 +14,18 @@
 
 ## 快速开始
 
-安装 Magpie，确认终端能执行 `magpie version`。在[七牛云控制台](https://portal.qiniu.com/ai-inference/api-key)准备一个能查询预估账单的正式 `sk-` 密钥。临时密钥无法通过这项验证。
+安装 Magpie，确认终端能执行 `magpie version`。在[七牛云控制台](https://portal.qiniu.com/ai-inference/api-key?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)准备一个能查询预估账单的正式 `sk-` 密钥。临时密钥无法通过这项验证。
 
 ### 1. 安装并登录
 
+在 Magpie 中安装 [@qiniu/magpie-plugin](https://www.npmjs.com/package/@qiniu/magpie-plugin)，然后登录七牛云。
+
 ```sh
-magpie plugin add github:qiniu/magpie-plugin
+magpie plugin add @qiniu/magpie-plugin
 magpie plugin login qiniu
 ```
+
+也可以用 `magpie plugin add github:qiniu/magpie-plugin` 从 GitHub 安装。两种方式任选其一。
 
 在隐藏输入提示中粘贴密钥，避免把它写进命令历史。Magpie 通过只读账单接口验证密钥，成功后才会保存。OpenCode v1 使用宿主原生的隐藏输入。
 
@@ -34,13 +38,13 @@ magpie quota qiniu
 
 第一条命令列出模型，第二条显示本月用量和预估费用。新密钥可能显示“本月无账单记录”。登录、刷新目录和查询用量都不会提交推理任务。
 
-**提示语言**。插件默认按运行环境的语言显示错误和用量，中文环境显示中文，其他环境显示英文。Magpie 窗口的语言可能与运行环境不同。要固定为中文，可运行以下命令，再刷新用量。
+插件默认按运行环境的语言显示**错误提示和用量**，中文环境显示中文，其他环境显示英文。Magpie 窗口的语言可能与运行环境不同。要固定为中文，可运行以下命令，再刷新用量。
 
 ```sh
-magpie plugin options github:qiniu/magpie-plugin '{"locale":"zh"}'
+magpie plugin options @qiniu/magpie-plugin '{"locale":"zh"}'
 ```
 
-将 `zh` 改为 `en` 可切换到英文，改为 `auto` 可恢复自动选择。如果安装时指定了版本或本地路径，请用 `magpie plugin list` 中的实际安装标识替换命令中的仓库名。上游服务直接返回的错误和未知计费单位保留原文。
+将 `zh` 改为 `en` 可切换到英文，改为 `auto` 可恢复自动选择。如果从 GitHub、本地路径或指定版本安装，请用 `magpie plugin list` 中的实际安装标识替换命令中的包名。上游服务直接返回的错误和未知计费单位保留原文。
 
 ### 3. 选择模型
 
@@ -131,9 +135,9 @@ magpie tool generate_video \
 
 ## 用量与余额
 
-`magpie quota qiniu` 按密钥展示本月用量，分别统计文本、图片和视频等计费单位。预估费用按上海时区和人民币标准价统计，未抵扣资源包和折扣，实际应付金额以[七牛云账单](https://developer-doc.qiniu.com/products/aitokenapi/usage-billing-api/1-new-billing-api)为准。
+`magpie quota qiniu` 按密钥展示本月用量，分别统计文本、图片和视频等计费单位。预估费用按上海时区和人民币标准价统计，未抵扣资源包和折扣，实际应付金额以[七牛云账单](https://developer-doc.qiniu.com/products/aitokenapi/usage-billing-api/1-new-billing-api?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)为准。
 
-账户余额需要单独的[财务查询授权](https://developer-doc.qiniu.com/account/0-financial-external-api-documentation)。只查看用量和预估费用时可以跳过。
+账户余额需要单独的[财务查询授权](https://developer-doc.qiniu.com/account/0-financial-external-api-documentation?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)。只查看用量和预估费用时可以跳过。
 
 1. 从用量卡片读取数字 Key ID。没有账单记录时，插件无法取得 ID 或查询余额。
 2. 为启动 Magpie 的进程配置同一账户的财务凭证。例如 Key ID 为 `789`，变量名为 `MAGPIE_QINIU_789_AK` 和 `MAGPIE_QINIU_789_SK`。请通过安全的凭证管理方式注入，避免写入仓库。
@@ -169,7 +173,16 @@ npm ci
 npm run check
 ```
 
-`npm run check` 依次运行 ESLint、TypeScript 严格类型检查和单元测试。Magpie 通过 Bun 直接加载 `index.ts`，无需构建。要测试本地源码，可在仓库根目录运行 `magpie plugin add "$PWD"`，然后按上面的步骤登录。避免同时启用同一供应商的多个副本。
+`npm run check` 会运行 ESLint、TypeScript 类型检查和单元测试，再构建 npm 包并离线安装到临时目录，验证两个导出入口和类型声明。要测试本地源码，在仓库根目录运行 `magpie plugin add "$PWD"`，然后按上面的步骤登录。修改源码后，Magpie 通过 Bun 直接读取 `index.ts`，无需先构建。
+
+### 构建 npm 包
+
+```sh
+npm run build
+npm pack ./build
+```
+
+仓库根目录保留 TypeScript 入口，供 GitHub 和本地安装使用。`npm run build` 生成独立的 `build/` 目录，包含 JavaScript、类型声明、中英文 README 和许可证。`npm pack ./build` 在当前目录生成可供检查的压缩包。发布时使用该压缩包，根目录已标记为私有以防误发源码。
 
 ## License
 

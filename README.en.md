@@ -14,14 +14,18 @@ Use your Qiniu Cloud API key in [Magpie](https://usemagpie.ai/) to chat, generat
 
 ## Quick start
 
-Install Magpie and run `magpie version` to check that the CLI is available. In the [Qiniu Cloud console](https://portal.qiniu.com/ai-inference/api-key), get a permanent API key that starts with `sk-` and has permission to read estimated charges. Temporary keys fail this check.
+Install Magpie and run `magpie version` to check that the CLI is available. In the [Qiniu Cloud console](https://portal.qiniu.com/ai-inference/api-key?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme), get a permanent API key that starts with `sk-` and has permission to read estimated charges. Temporary keys fail this check.
 
 ### 1. Install and sign in
 
+Install [@qiniu/magpie-plugin](https://www.npmjs.com/package/@qiniu/magpie-plugin) in Magpie, then sign in to Qiniu Cloud.
+
 ```sh
-magpie plugin add github:qiniu/magpie-plugin
+magpie plugin add @qiniu/magpie-plugin
 magpie plugin login qiniu
 ```
+
+To install from GitHub instead, run `magpie plugin add github:qiniu/magpie-plugin`. Choose one installation method.
 
 Paste your key at the hidden prompt to keep it out of your shell history. Magpie saves the key only after the plugin verifies it with a read-only billing request. OpenCode v1 uses its own hidden prompt.
 
@@ -37,10 +41,10 @@ The first command lists models. The second shows usage and estimated charges for
 **Message language.** By default, the plugin displays errors and usage in Chinese when the host process uses a Chinese locale and in English otherwise. The Magpie window can use a different language. To force English, run the following command and refresh usage.
 
 ```sh
-magpie plugin options github:qiniu/magpie-plugin '{"locale":"en"}'
+magpie plugin options @qiniu/magpie-plugin '{"locale":"en"}'
 ```
 
-Use `zh` for Chinese or `auto` to restore automatic selection. For a pinned version or local installation, replace the repository name with the exact entry from `magpie plugin list`. Errors passed through from upstream services and unrecognized billing units keep their original wording.
+Use `zh` for Chinese or `auto` to restore automatic selection. For a GitHub, local, or version-pinned installation, replace the package name with the exact entry from `magpie plugin list`. Errors passed through from upstream services and unrecognized billing units keep their original wording.
 
 ### 3. Select models
 
@@ -131,9 +135,9 @@ See Modelink’s [image API](https://docs.modelink.ai/openapi/image) and [video 
 
 ## Usage and balance
 
-`magpie quota qiniu` reports monthly usage for each key, grouped by billing unit for text, images, and video. Estimates use Shanghai time and standard CNY rates before discounts or prepaid credits. Check your [Qiniu Cloud bill](https://developer-doc.qiniu.com/products/aitokenapi/usage-billing-api/1-new-billing-api) for the actual amount due.
+`magpie quota qiniu` reports monthly usage for each key, grouped by billing unit for text, images, and video. Estimates use Shanghai time and standard CNY rates before discounts or prepaid credits. Check your [Qiniu Cloud bill](https://developer-doc.qiniu.com/products/aitokenapi/usage-billing-api/1-new-billing-api?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme) for the actual amount due.
 
-Checking your account balance requires [separate access to the finance API](https://developer-doc.qiniu.com/account/0-financial-external-api-documentation). Skip these steps if you only need usage and estimated costs.
+Checking your account balance requires [separate access to the finance API](https://developer-doc.qiniu.com/account/0-financial-external-api-documentation?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme). Skip these steps if you only need usage and estimated costs.
 
 1. Find the numeric Key ID on the usage card. Without a billing record, the plugin cannot retrieve the ID or check the balance.
 2. Provide finance credentials for the same account to the process that starts Magpie. For Key ID `789`, set `MAGPIE_QINIU_789_AK` and `MAGPIE_QINIU_789_SK`. Use a secret manager and keep credentials out of the repository.
@@ -169,7 +173,16 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs ESLint, strict TypeScript checks, and unit tests in sequence. Magpie uses Bun to load `index.ts` directly, so no build step is required. To try your local copy, run `magpie plugin add "$PWD"` from the repository root and sign in as described above. Enable only one copy of the provider at a time.
+`npm run check` runs ESLint, TypeScript checks, and unit tests, then builds the npm package and installs it offline in a temporary directory to verify both exports and their type declarations. To test local changes, run `magpie plugin add "$PWD"` from the repository root and sign in as described above. Magpie uses Bun to load `index.ts` directly, so local development requires no build step.
+
+### Build the npm package
+
+```sh
+npm run build
+npm pack ./build
+```
+
+GitHub and local installs use the TypeScript entry point at the repository root. The build produces a standalone `build/` directory with JavaScript, type declarations, both READMEs, and the license. `npm pack ./build` creates a tarball in the current directory. Inspect and publish that tarball. The root package is marked private to prevent accidental publication of the source tree.
 
 ## License
 

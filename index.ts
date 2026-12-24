@@ -10,8 +10,10 @@ import { createPlugin } from "./source/plugin.ts"
 import { isAllowedInferenceUrl } from "./source/security.ts"
 import type { PluginHooks, PluginInput } from "./source/types.ts"
 
-export const QiniuAuthPlugin = async (input: PluginInput = {}): Promise<PluginHooks> =>
-  createPlugin(input)
+export const QiniuAuthPlugin = async (
+  input: PluginInput = {},
+  options?: { locale?: unknown },
+): Promise<PluginHooks> => createPlugin(input, options?.locale)
 
 // Magpie calls every exported function, so test helpers stay inside this object.
 export const _internal = {

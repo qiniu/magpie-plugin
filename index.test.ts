@@ -94,7 +94,7 @@ test("package entry points resolve to the plugin module", async () => {
 })
 
 test("package metadata and branding stay fixed", async () => {
-  const plugin = await QiniuAuthPlugin()
+  const plugin = await QiniuAuthPlugin({}, { locale: "zh" })
 
   assert.equal(BASE_URL, "https://api.qnaigc.com/v1")
   assert.equal(MARKET_URL, "https://api.modelink.ai/v1/market/models")
@@ -121,7 +121,7 @@ test("README does not expose the internal catalog host", () => {
 })
 
 test("config initializes defaults and preserves existing provider settings", async () => {
-  const plugin = createPlugin({})
+  const plugin = createPlugin({}, "zh")
   const empty: PluginConfig = {}
   await plugin.config(empty)
   assert.deepEqual(empty.provider?.qiniu, { name: "七牛云", npm: CHAT_SDK, api: BASE_URL, models: {} })
@@ -174,7 +174,7 @@ test("loader returns empty auth when no usable API key exists", async () => {
 
 test("loader sends only the normalized bearer key to the fixed inference endpoint", async () => {
   const mock = mockFetch(() => json({ ok: true }))
-  const plugin = createPlugin({ fetch: mock.fetch })
+  const plugin = createPlugin({ fetch: mock.fetch }, "en")
   const loaded = await plugin.auth.loader(async () => ({
     type: "api",
     key: "  sk-test-secret  ",
@@ -209,7 +209,7 @@ test("loader sends only the normalized bearer key to the fixed inference endpoin
       method: "POST",
       body: "{}",
     }),
-    /拒绝/,
+    /Refusing to send the API key/,
   )
   assert.equal(mock.calls.length, 1)
 })
@@ -429,4 +429,37 @@ test("catalog failures, invalid payloads, and empty results keep the previous li
     assert.equal(Reflect.get(result, Symbol.for("magpie.fellBack")), true)
     assert.equal(Reflect.has(current, Symbol.for("magpie.fellBack")), false)
   }
+})
+
+test("plugin locale overrides the process language and stays local to each instance", async (t) => {
+  for (const key of ["LC_ALL", "LC_MESSAGES", "LANG"]) {
+    const previous = process.env[key]
+    delete process.env[key]
+    t.after(() => {
+      if (previous === undefined) delete process.env[key]
+      else process.env[key] = previous
+    })
+  }
+  process.env.LANG = "zh_CN.UTF-8"
+  const automatic = await QiniuAuthPlugin()
+  process.env.LC_MESSAGES = "en_GB.UTF-8"
+  assert.equal((await QiniuAuthPlugin()).auth.methods[0].label, "Qiniu Cloud API key")
+  process.env.LC_ALL = "zh_TW.UTF-8"
+  assert.equal((await QiniuAuthPlugin()).auth.methods[0].label, "七牛云 API Key")
+  for (const locale of ["auto", "AUTO", " Auto "]) {
+    const plugin = await QiniuAuthPlugin({}, { locale })
+    assert.equal(plugin.auth.methods[0].label, "七牛云 API Key")
+  }
+  for (const locale of ["en", "en-US", "de"]) {
+    const plugin = await QiniuAuthPlugin({}, { locale })
+    const cfg: PluginConfig = {}
+    await plugin.config(cfg)
+    assert.equal(cfg.provider?.qiniu?.name, "Qiniu Cloud")
+    assert.equal(plugin.auth.methods[0].label, "Qiniu Cloud API key")
+  }
+  process.env.LC_ALL = "C"
+  assert.equal((await QiniuAuthPlugin({}, { locale: "auto" })).auth.methods[0].label, "Qiniu Cloud API key")
+  assert.equal(automatic.auth.methods[0].label, "七牛云 API Key")
+  const cn = await QiniuAuthPlugin({}, { locale: "zh-Hant" })
+  assert.equal(cn.auth.methods[0].label, "七牛云 API Key")
 })

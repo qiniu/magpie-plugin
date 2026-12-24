@@ -1,6 +1,8 @@
+import type { Messages } from "./messages.ts"
 import type { PluginFetch } from "./types.ts"
 
 export interface Relay {
+  t: Messages
   request: PluginFetch
   key: string
   signal: AbortSignal

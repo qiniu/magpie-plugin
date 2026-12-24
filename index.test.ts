@@ -18,6 +18,7 @@ const {
 } = _internal
 
 interface PackageManifest {
+  name: string
   main: string
   exports: Record<string, string>
   engines: {
@@ -85,8 +86,8 @@ test("entry exports exactly one plugin function", () => {
 
 test("package entry points resolve to the plugin module", async () => {
   const [root, server] = await Promise.all([
-    import("opencode-qiniu-auth"),
-    import("opencode-qiniu-auth/server"),
+    import("@qiniu/magpie-plugin"),
+    import("@qiniu/magpie-plugin/server"),
   ])
 
   assert.equal(root.QiniuAuthPlugin, QiniuAuthPlugin)
@@ -115,9 +116,13 @@ test("package metadata and branding stay fixed", async () => {
   assert.equal(typeof magpie.auth.methods[0].authorize, "function")
 })
 
-test("README does not expose the internal catalog host", () => {
-  const readme = fs.readFileSync(new URL("./README.md", import.meta.url), "utf8")
-  assert.equal(readme.includes(new URL(MARKET_URL).host), false)
+test("both READMEs use the package name and omit the internal catalog host", () => {
+  for (const file of ["README.md", "README.en.md"]) {
+    const readme = fs.readFileSync(new URL(file, import.meta.url), "utf8")
+    assert.ok(readme.includes(`magpie plugin add ${packageJson.name}`))
+    assert.ok(readme.includes(`magpie plugin options ${packageJson.name} `))
+    assert.equal(readme.includes(new URL(MARKET_URL).host), false)
+  }
 })
 
 test("config initializes defaults and preserves existing provider settings", async () => {

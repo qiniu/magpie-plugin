@@ -1,6 +1,7 @@
 {
-  "name": "opencode-qiniu-auth",
+  "name": "@qiniu/magpie-plugin",
   "version": "0.4.1",
+  "private": true,
   "description": "Qiniu model provider plugin for Magpie and OpenCode.",
   "type": "module",
   "main": "./index.ts",
@@ -12,6 +13,7 @@
     "index.ts",
     "source",
     "README.md",
+    "README.en.md",
     "LICENSE"
   ],
   "keywords": [
@@ -35,7 +37,9 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "node --test index.test.ts media.test.ts",
-    "check": "npm run lint && npm run typecheck && npm test"
+    "build": "node scripts/build.mjs",
+    "test:package": "npm run build && node --test scripts/package.test.mjs",
+    "check": "npm run lint && npm run typecheck && npm test && npm run test:package"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

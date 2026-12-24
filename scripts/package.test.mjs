@@ -25,15 +25,22 @@ test("the packed npm plugin loads without build scripts and exposes typed entry 
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}')
   npm("install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./" + pack.filename)
   const root = join(cwd, "node_modules", pack.name)
+  const destinations = [
+    "https://www.qiniu.com/ai/tokenplan",
+    "https://www.qiniu.com/ai/models",
+    "https://portal.qiniu.com/ai-inference/api-key",
+    "https://developer-doc.qiniu.com/products/aitokenapi/usage-billing-api/1-new-billing-api",
+    "https://developer-doc.qiniu.com/account/0-financial-external-api-documentation",
+  ]
+  const campaign = "utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02"
   for (const file of ["README.md", "README.en.md"]) {
     const source = readFileSync(file, "utf8")
     const packed = readFileSync(join(root, file), "utf8")
-    const links = source.match(/https:\/\/(?:portal|developer-doc)\.qiniu\.com\/[^)]+/g) ?? []
-    assert.equal(links.length, 3)
-    for (const link of links) {
-      assert.ok(link.includes("utm_content=own_github_readme"))
-      assert.ok(packed.includes(link.replace("own_github_readme", "own_npm_readme")))
+    for (const url of destinations) {
+      assert.ok(source.includes(`](${url}?${campaign}&utm_content=own_github_readme)`), `${file}: ${url}`)
+      assert.ok(packed.includes(`](${url}?${campaign}&utm_content=own_npm_readme)`), `npm ${file}: ${url}`)
     }
+    assert.ok(!source.includes("own_npm_readme"))
     assert.ok(!packed.includes("own_github_readme"))
   }
   const installed = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))

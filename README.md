@@ -10,6 +10,19 @@
 
 在 [Magpie](https://usemagpie.ai/) 中用七牛云 API Key 对话、生成图片和视频，或按密钥查看本月用量与预估费用。插件遵循 OpenCode v1 协议，本文的媒体工具和用量卡片由 Magpie 提供。
 
+## 🚀 七牛云 Token Plan，AI 编程低至 1.2 折
+
+每天都在用 AI 写代码、跑 Agent？通过七牛云 Token Plan，一次订阅即可畅用多款国产旗舰模型，让同样的预算跑更多任务。
+
+- **一个 Key，四大模型厂商**。覆盖 DeepSeek、Kimi、GLM、MiniMax 等 16 款模型，订阅额度共享，自由切换，无需分别购买。
+- **订阅价格更划算**。包季低至 4.5 折，包年低至 4 折。企业认证用户每月 ¥1,999 起，可享约 10.7 亿积分。
+- **每天 14 小时闲时特惠**。北京时间 18:00 至次日 08:00，指定模型仅消耗正常时段 30% 的积分，叠加包年优惠后低至 **1.2 折，最高节省 88%**。
+- **适合高频 Agent 任务**。代码生成、项目重构、批量测试、自动化任务，均可使用订阅内模型，无需额外购买编程套餐。
+
+**[立即查看 Token Plan 套餐 →](https://www.qiniu.com/ai/tokenplan?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)**　｜　**[探索七牛云模型广场 →](https://www.qiniu.com/ai/models?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)**
+
+<sub>闲时优惠适用于指定的 DeepSeek V4/V4.1 和 GLM-5.3 模型。实际支持模型、套餐权益及优惠以官网为准。</sub>
+
 [快速开始](#快速开始) · [生成示例](#生成示例) · [模型与输入限制](#模型与输入限制) · [用量与余额](#用量与余额) · [常见问题](#常见问题) · [安全说明](#安全说明) · [本地开发](#本地开发)
 
 ## 快速开始

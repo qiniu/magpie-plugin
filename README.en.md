@@ -10,6 +10,19 @@
 
 Use your Qiniu Cloud API key in [Magpie](https://usemagpie.ai/) to chat, generate images and videos, and track monthly usage and estimated costs by key. The plugin follows the OpenCode v1 plugin API. Magpie provides the media tools and usage cards described here.
 
+## 🚀 Qiniu Cloud Token Plan — Save up to 88% on AI Coding
+
+Writing code and running AI agents every day? Get access to leading Chinese AI models with a single subscription and make your AI budget go further.
+
+- **One API key, 16 models.** Switch between DeepSeek, Kimi, GLM, and MiniMax with a shared credit pool.
+- **Save more with subscriptions.** Get up to 55% off quarterly plans and 60% off annual plans. Verified business customers can start at ¥1,999/month with approximately 1.07 billion credits.
+- **14 off-peak hours every day.** Eligible models consume just 30% of standard credits from 6 PM to 8 AM (UTC+8). Combined with annual discounts, save **up to 88%** off list prices.
+- **Built for frequent agent workflows.** Generate code, refactor projects, run batch tests, and automate tasks without purchasing a separate coding subscription.
+
+**[Explore Token Plan →](https://www.qiniu.com/ai/tokenplan?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)**　｜　**[Browse Model Marketplace →](https://www.qiniu.com/ai/models?utm_source=magpie&utm_medium=oss&utm_campaign=maas_202612_02&utm_content=own_github_readme)**
+
+<sub>Off-peak discounts apply to eligible DeepSeek V4/V4.1 and GLM-5.3 models. Model availability, pricing, and benefits are subject to the current subscription terms.</sub>
+
 [Quick start](#quick-start) · [Examples](#examples) · [Models and input limits](#models-and-input-limits) · [Usage and balance](#usage-and-balance) · [Troubleshooting](#troubleshooting) · [Security](#security) · [Local development](#local-development)
 
 ## Quick start

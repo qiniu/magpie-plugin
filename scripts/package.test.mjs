@@ -24,7 +24,19 @@ test("the packed npm plugin loads without build scripts and exposes typed entry 
 
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}')
   npm("install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./" + pack.filename)
-  const installed = JSON.parse(readFileSync(join(cwd, "node_modules", pack.name, "package.json"), "utf8"))
+  const root = join(cwd, "node_modules", pack.name)
+  for (const file of ["README.md", "README.en.md"]) {
+    const source = readFileSync(file, "utf8")
+    const packed = readFileSync(join(root, file), "utf8")
+    const links = source.match(/https:\/\/(?:portal|developer-doc)\.qiniu\.com\/[^)]+/g) ?? []
+    assert.equal(links.length, 3)
+    for (const link of links) {
+      assert.ok(link.includes("utm_content=own_github_readme"))
+      assert.ok(packed.includes(link.replace("own_github_readme", "own_npm_readme")))
+    }
+    assert.ok(!packed.includes("own_github_readme"))
+  }
+  const installed = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   assert.ok(!installed.private)
   assert.equal(installed.main, "./dist/index.js")
   assert.equal(installed.types, "./dist/index.d.ts")

@@ -53,12 +53,10 @@ Magpie may show only a subset of models by default. Select models on the provide
 ```sh
 magpie provider models qiniu \
   +deepseek/deepseek-v4.1-flash-1214 \
-  +openai/gpt-image-2 \
-  +google/gemini-3-pro-image \
-  +bytedance/doubao-seedance-2-0-fast-260128
+  +sensenova/sensenova-u1.6-lite
 ```
 
-Use the original model ID, such as `openai/gpt-image-2`, when selecting models. Prefix the ID with `qiniu/` when calling a media tool, as in `qiniu/openai/gpt-image-2`. Passing a list of IDs without `+` replaces your selection.
+Use the original model ID, such as `sensenova/sensenova-u1.6-lite`, when selecting models. Prefix the ID with `qiniu/` when calling a media tool, as in `qiniu/sensenova/sensenova-u1.6-lite`. Passing a list of IDs without `+` replaces your selection.
 
 ## Examples
 
@@ -76,9 +74,9 @@ magpie provider test qiniu deepseek/deepseek-v4.1-flash-1214
 
 ```sh
 magpie tool generate_image \
-  --model qiniu/openai/gpt-image-2 \
+  --model qiniu/sensenova/sensenova-u1.6-lite \
   --prompt "A watercolor painting of a red paper boat floating on a calm lake" \
-  --size 1024x1024 --quality low -o boat.png
+  --size 1024x1024 -o boat.png
 ```
 
 ### Edit an image
@@ -87,22 +85,24 @@ This example uses `boat.png` from the previous step. You can also supply the abs
 
 ```sh
 magpie tool generate_image \
-  --model qiniu/google/gemini-3-pro-image \
+  --model qiniu/sensenova/sensenova-u1.6-lite \
   --reference_images "$PWD/boat.png" \
   --prompt "Keep the red paper boat and change the background to the ocean at sunset" \
-  --resolution 2K -o sunset.png
+  --size 1024x1024 -o sunset.png
 ```
 
 ### Generate a video from an image
 
+On the provider page, enable a Chinese video model you have verified is open source and supports first-frame input. Run `magpie tools generate_video` and replace `qiniu/<model-id>` below with the full ID from the output. Skip this example if no suitable model supports five seconds at 720p.
+
 ```sh
 magpie tool generate_video \
-  --model qiniu/bytedance/doubao-seedance-2-0-fast-260128 \
+  --model 'qiniu/<model-id>' \
   --image "$PWD/boat.png" --prompt "The paper boat drifts in a light breeze as the camera slowly pulls back" \
-  --seconds 4 --size 1280x720 -o boat.mp4
+  --seconds 5 --size 1280x720 -o boat.mp4
 ```
 
-- For **text-to-video**, omit `--image` and describe the whole scene in your prompt.
+- If the model supports **text-to-video**, omit `--image` and describe the whole scene in your prompt.
 - Use `--image` to set the **first frame** or `--reference_images` to provide **subject references** for people or objects. Repeat the reference flag for each additional image. Use only one input mode per request.
 - If the tool returns a job ID, replace `<job-id>` in `magpie tool generation_result --id <job-id>` with that ID. If the job is still running, check the same ID again. Resubmitting the request can incur another charge.
 
@@ -110,26 +110,18 @@ magpie tool generate_video \
 
 The plugin loads supported models from the Qiniu Cloud catalog and filters out private, retired, and explicitly unavailable models. The catalog does not list every permission for each key. Qiniu Cloud checks access when you call a model.
 
-| Task | Model family | Notes |
+| Task | Example model | Input |
 | --- | --- | --- |
-| Chat | Models that support OpenAI Chat Completions | Run `magpie provider test` to check a specific model. |
-| Image | GPT Image, SenseNova U, MiniMax H3 Image | Uses the OpenAI Images API. Quality and size options vary by model. |
-| Image | Doubao / Dola Seedream | Accepts reference images and generates one image per request. |
-| Image | Gemini, Nano Banana, Kling | The plugin waits for the queued job to finish and returns the image. |
-| Video | Doubao / Dreamina Seedance 2.0, Fast, Mini, 2.5, Flash, 2.6 | Supports text, first frames, and reference images. The 2.0 series accepts 4–15 seconds. |
-| Video | Kling, Veo 3.1, Vidu | Vidu Q2 Pro/Turbo, Q3 Standard, and Q4 Preview require an image. |
-| Video | MiniMax H3, Wan 3.0, HappyWan, MAGI-2 | Duration, aspect ratio, and input types vary by model. |
-
-**Image size.** For Gemini and Kling, the plugin uses the longer side of the requested image to select 1K, 2K, or 4K. It maps `1792x1024` to `16:9` and `1024x1792` to `9:16`. The model determines the final pixel dimensions. If a model does not support the selected resolution, omit `--size` and use `--resolution auto`.
+| Chat | DeepSeek V4.1 Flash 1214 | Run `magpie provider test` to check access with your key. |
+| Text to image | SenseNova U1.6 Lite | Supply a prompt and choose a supported `--size`. |
+| Image editing | SenseNova U1.6 Lite | Pass the original image with `--reference_images` and describe what to keep and change. |
 
 **Video settings**
 
-- **Duration.** In Magpie 0.1.7130, `generate_video` accepts 1–15 seconds. The Seedance 2.5 and 2.6 APIs accept 4–30 seconds, so choose 4–15 seconds when using these models with this tool.
+- Run `magpie tools generate_video` to check supported durations, sizes, and inputs. Magpie 0.1.7130 accepts 1–15 seconds. The selected model may allow fewer choices.
 - **First and last frames.** For models that support both frames, pass `input_reference` and `last_frame` together to Magpie’s `POST /v1/videos`. This CLI version has no last-frame flag.
-- **Veo 3.1** can generate video from text alone or use an image as the first frame. It does not currently support a last frame or subject reference images.
-- **Kling V3 and V3 Omni** produce 720p, 1080p, and 4K video in `standard`, `pro`, and `4k` mode, respectively.
 
-**Models that require public URLs.** Magpie’s standard tools convert image links to files. With these tools, Kling Image 4.0 supports text-to-image only. Kling Video 4.0 / Flash, MiniMax H3 / H3 Max, and MAGI-2 support text-to-video only. The plugin never uploads local files to a public image host.
+**Models that require public URLs.** Magpie’s standard tools convert image links to files. The plugin never uploads local files to a public image host, so these models only accept text input through the tools.
 
 See Modelink’s [image API](https://docs.modelink.ai/openapi/image) and [video API](https://docs.modelink.ai/openapi/video) for more parameters.
 
@@ -182,7 +174,11 @@ npm run build
 npm pack ./build
 ```
 
-GitHub and local installs use the TypeScript entry point at the repository root. The build produces a standalone `build/` directory with JavaScript, type declarations, both READMEs, and the license. `npm pack ./build` creates a tarball in the current directory. Inspect and publish that tarball. The root package is marked private to prevent accidental publication of the source tree.
+GitHub and local installs use the TypeScript entry point at the repository root. The build produces a standalone `build/` directory with JavaScript, type declarations, both READMEs, and the license. `npm pack ./build` creates a tarball in the current directory. The root package is marked private to prevent accidental publication of the source tree.
+
+### Publish to npm
+
+Update the version in both `package.json` and `package-lock.json` in one PR. After merging into `main`, publish a stable GitHub Release directly with the matching `vX.Y.Z` tag. GitHub Actions verifies the tag and version, runs the tests, and publishes the built package through npm trusted publishing. Tag pushes, drafts, and prereleases do not publish to npm.
 
 ## License
 

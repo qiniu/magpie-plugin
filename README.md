@@ -53,12 +53,10 @@ Magpie 默认可能只展示部分模型。可以在供应商页面勾选，也�
 ```sh
 magpie provider models qiniu \
   +deepseek/deepseek-v4.1-flash-1214 \
-  +openai/gpt-image-2 \
-  +google/gemini-3-pro-image \
-  +bytedance/doubao-seedance-2-0-fast-260128
+  +sensenova/sensenova-u1.6-lite
 ```
 
-选择模型时用原始 ID，例如 `openai/gpt-image-2`。调用媒体工具时在前面加上供应商前缀 `qiniu/`，写成 `qiniu/openai/gpt-image-2`。不带 `+` 直接传入一组 ID 会替换已选列表。
+选择模型时用原始 ID，例如 `sensenova/sensenova-u1.6-lite`。调用媒体工具时在前面加上供应商前缀 `qiniu/`，写成 `qiniu/sensenova/sensenova-u1.6-lite`。不带 `+` 直接传入一组 ID 会替换已选列表。
 
 ## 生成示例
 
@@ -76,9 +74,9 @@ magpie provider test qiniu deepseek/deepseek-v4.1-flash-1214
 
 ```sh
 magpie tool generate_image \
-  --model qiniu/openai/gpt-image-2 \
+  --model qiniu/sensenova/sensenova-u1.6-lite \
   --prompt "一只红色纸船漂在平静的湖面上，水彩画" \
-  --size 1024x1024 --quality low -o boat.png
+  --size 1024x1024 -o boat.png
 ```
 
 ### 参考图编辑
@@ -87,22 +85,24 @@ magpie tool generate_image \
 
 ```sh
 magpie tool generate_image \
-  --model qiniu/google/gemini-3-pro-image \
+  --model qiniu/sensenova/sensenova-u1.6-lite \
   --reference_images "$PWD/boat.png" \
   --prompt "保留红色纸船，把背景改成落日下的海面" \
-  --resolution 2K -o sunset.png
+  --size 1024x1024 -o sunset.png
 ```
 
 ### 图生视频
 
+在供应商页面勾选已确认开源、支持首帧输入的国产视频模型。运行 `magpie tools generate_video`，用输出中的完整 ID 替换下方的 `qiniu/<模型ID>`。如果没有支持 5 秒、720p 视频的合适模型，请跳过此例。
+
 ```sh
 magpie tool generate_video \
-  --model qiniu/bytedance/doubao-seedance-2-0-fast-260128 \
+  --model 'qiniu/<模型ID>' \
   --image "$PWD/boat.png" --prompt "纸船随微风漂动，镜头缓慢拉远" \
-  --seconds 4 --size 1280x720 -o boat.mp4
+  --seconds 5 --size 1280x720 -o boat.mp4
 ```
 
-- **文生视频**可省略 `--image`，改用文字描述完整场景。
+- 若模型支持**文生视频**，可省略 `--image`，改用文字描述完整场景。
 - **首帧**用 `--image` 指定视频起始画面。**主体参考**用 `--reference_images` 指定人物或物体，可重复传入。两种输入分开使用。
 - 如果工具返回正在生成的任务 ID，运行 `magpie tool generation_result --id <任务ID>`，把 `<任务ID>` 替换为返回值。仍在生成时继续查询同一 ID，重复提交可能再次计费。
 
@@ -110,26 +110,18 @@ magpie tool generate_video \
 
 插件从七牛云目录加载已适配的型号，过滤私有、已下线及服务状态明确不可用的模型。目录不包含完整的逐密钥授权信息，实际调用权限由七牛云校验。
 
-| 用途 | 模型系列 | 选择提示 |
+| 用途 | 模型示例 | 输入要求 |
 | --- | --- | --- |
-| 文本对话 | 支持 OpenAI Chat Completions 的对话模型 | 用 `magpie provider test` 检查具体型号 |
-| 图片 | GPT Image、SenseNova U、MiniMax H3 Image | 使用 OpenAI Images 接口，质量和尺寸参数随型号变化 |
-| 图片 | Doubao / Dola Seedream | 可提交参考图，每次生成一张 |
-| 图片 | Gemini、Nano Banana、可灵 | 使用异步队列，插件等待结果后返回图片 |
-| 视频 | Doubao / Dreamina Seedance 2.0、Fast、Mini、2.5、Flash、2.6 | 支持文字、首帧及参考图，2.0 系列时长为 4–15 秒 |
-| 视频 | 可灵、Veo 3.1、Vidu | Vidu Q2 Pro/Turbo、Q3 标准版、Q4 Preview 需要图片 |
-| 视频 | MiniMax H3、Wan 3.0、HappyWan、MAGI-2 | 支持的时长、画幅和输入类型取决于具体型号 |
-
-**图片尺寸。** Gemini 和可灵从 Magpie 传来的像素长边识别 1K、2K、4K 档位。`1792x1024` 和 `1024x1792` 分别映射为 `16:9` 和 `9:16`，实际像素数由模型决定。型号不支持所选档位时，可去掉 `--size` 并指定 `--resolution auto`。
+| 文本对话 | DeepSeek V4.1 Flash 1214 | 用 `magpie provider test` 检查当前密钥是否可用 |
+| 文生图 | 商汤 SenseNova U1.6 Lite | 提供提示词，按模型支持的尺寸设置 `--size` |
+| 参考图编辑 | 商汤 SenseNova U1.6 Lite | 用 `--reference_images` 传入原图，并说明要保留和修改的内容 |
 
 **视频参数**
 
-- Magpie 0.1.7130 的 `generate_video` 工具支持的**视频时长**为 1–15 秒。Seedance 2.5 和 2.6 接口支持 4–30 秒，因此通过该工具调用时可选 4–15 秒。
+- 用 `magpie tools generate_video` 查看当前模型的时长、尺寸和输入类型。Magpie 0.1.7130 的工具接受 1–15 秒，具体可选时长还取决于模型。
 - 对支持**首尾帧**的模型，通过 Magpie 的 `POST /v1/videos` 同时传入 `input_reference` 和 `last_frame`。该版本的命令行工具没有尾帧参数。
-- **Veo 3.1** 支持文生视频，也可以用一张图片指定首帧。当前不支持尾帧或主体参考图。
-- **可灵 V3 和 V3 Omni** 的 `standard`、`pro` 和 `4k` 档位分别生成 720p、1080p 和 4K 视频。
 
-**仅接受公网链接的型号。** Magpie 标准工具会把图片链接转换成文件。可灵 Image 4.0 在此仅支持文生图，可灵 Video 4.0 / Flash、MiniMax H3 / H3 Max 和 MAGI-2 仅支持文生视频。插件不会将本地文件上传到公共图床。
+**仅接受公网链接的型号。** Magpie 标准工具会把图片链接转换成文件。插件不会将本地文件上传到公共图床，因此这类模型在工具中只能使用纯文本输入。
 
 更多参数见 Modelink 的[图片接口](https://docs.modelink.ai/openapi/image)和[视频接口](https://docs.modelink.ai/openapi/video)。
 
@@ -182,7 +174,11 @@ npm run build
 npm pack ./build
 ```
 
-仓库根目录保留 TypeScript 入口，供 GitHub 和本地安装使用。`npm run build` 生成独立的 `build/` 目录，包含 JavaScript、类型声明、中英文 README 和许可证。`npm pack ./build` 在当前目录生成可供检查的压缩包。发布时使用该压缩包，根目录已标记为私有以防误发源码。
+仓库根目录保留 TypeScript 入口，供 GitHub 和本地安装使用。`npm run build` 生成独立的 `build/` 目录，包含 JavaScript、类型声明、中英文 README 和许可证。`npm pack ./build` 在当前目录生成可供检查的压缩包。根目录标记为私有，防止误发源码。
+
+### 发布到 npm
+
+在同一个 PR 中更新 `package.json` 和 `package-lock.json` 的版本号，合并到 `main` 后，使用对应的 `vX.Y.Z` 标签直接发布正式 GitHub Release。GitHub Actions 会检查标签与版本号、运行测试，再通过 npm 受信任发布上传构建产物。仅推送标签、保存草稿或标记为预发布时，不会发布到 npm。
 
 ## License
 

@@ -26,17 +26,20 @@ const bill = () =>
     },
   })
 
-async function setup(responses: Response[]) {
+async function setup(responses: Response[], locale = "zh") {
   const calls: { url: string; headers: Headers; init: RequestInit }[] = []
-  const plugin = await QiniuAuthPlugin({
-    magpie: {},
-    fetch: async (url, init = {}) => {
-      calls.push({ url: String(url), headers: new Headers(init.headers), init })
-      const next = responses.shift()
-      assert.ok(next, "unexpected HTTP request")
-      return next
+  const plugin = await QiniuAuthPlugin(
+    {
+      magpie: {},
+      fetch: async (url, init = {}) => {
+        calls.push({ url: String(url), headers: new Headers(init.headers), init })
+        const next = responses.shift()
+        assert.ok(next, "unexpected HTTP request")
+        return next
+      },
     },
-  })
+    { locale },
+  )
   const { fetch } = await plugin.auth.loader(auth)
   assert.ok(fetch)
   const send = (path: string, body?: unknown) =>
@@ -599,4 +602,78 @@ test("Kling video modes follow resolution and reject unsupported combinations be
     assert.equal((await send("/videos", { model, prompt: "boat", size })).status, 400)
   }
   assert.equal(calls.length, 0)
+})
+
+test("Magpie gets bilingual sign-in prompts and localized errors without upstream details", async () => {
+  const { plugin } = await setup([json({ error: "sk-dummy" }, 401), json({}, 403), json({}, 503)], "en")
+  const method = plugin.auth.methods[0]
+  const prompt = method.prompts![0]
+  assert.equal(method.label, "Qiniu Cloud API key")
+  assert.equal(method.labels?.zh, "七牛云 API Key")
+  assert.equal(prompt.message, method.label)
+  assert.deepEqual(prompt.messages, method.labels)
+  assert.match(prompt.validate("bad")!, /starting with sk-/)
+  const result = await method.authorize!({ apiKey: "sk-dummy" })
+  assert.deepEqual(result, { type: "failed", error: "Invalid or expired Qiniu Cloud API key. Sign in again." })
+  const denied = await plugin.auth.usage(auth)
+  assert.match(denied.error!, /permissions and IP restrictions/)
+  assert.equal(denied.signIn, "kept")
+  assert.match((await plugin.auth.usage(auth)).error!, /HTTP 503/)
+  const cn = await setup([json({}, 401)], "zh-CN")
+  assert.equal(cn.plugin.auth.methods[0].label, "七牛云 API Key")
+  assert.equal(cn.plugin.auth.methods[0].labels?.en, "Qiniu Cloud API key")
+  assert.match(cn.plugin.auth.methods[0].prompts![0].validate("bad")!, /正式七牛云/)
+  const expired = await cn.plugin.auth.usage(auth)
+  assert.equal(expired.signIn, "expired")
+  assert.match(expired.error!, /重新登录/)
+})
+
+test("English usage preserves billing scales, unknown units and partial balance failures", async (t) => {
+  const name = "MAGPIE_QINIU_987654_AK"
+  const before = process.env[name]
+  process.env[name] = "test-access"
+  t.after(() => {
+    if (before === undefined) delete process.env[name]
+    else process.env[name] = before
+  })
+  const units = ["张", "秒", "分钟", "百字符", "k/tokens", "GB", "张"]
+  const items = units.map((unit) => ({ usage: { unit, count: 1 } }))
+  const row = { api_key_id: 987654, total_fee: 1.02, models: [{ items }] }
+  const { plugin } = await setup([
+    json({ status: true, data: { api_keys: [] } }),
+    json({ status: true, data: { api_keys: [row] } }),
+  ], "en")
+  assert.equal((await plugin.auth.usage(auth)).plan, "Qiniu Cloud · No billing records this month")
+  const usage = await plugin.auth.usage(auth)
+  assert.equal(usage.plan, "Qiniu Cloud · Key ID 987654")
+  assert.equal(usage.signIn, "kept")
+  assert.equal(usage.windows[0].name, "Estimated cost this month (list price)")
+  assert.equal(usage.windows[1].name, "Usage this month (images)")
+  assert.deepEqual(usage.windows.slice(0, -1).map((w) => w.display),
+    ["¥1.02", "2 images", "1 s", "1 min", "1 × 100 characters", "1 k/tokens", "1 GB"])
+  assert.equal(usage.windows.at(-1)?.name, "Available balance")
+  assert.match(usage.windows.at(-1)!.display, /finance API permissions/)
+  assert.doesNotMatch(JSON.stringify(usage), /\p{Script=Han}/u)
+})
+
+test("catalog fallback, media validation and failed jobs use the instance language", async () => {
+  const { plugin, send } = await setup([
+    json({}, 503), json({ data: [] }), bill(),
+    json({ request_id: "job" }), json({ request_id: "job", status: "FAILED" }),
+  ], "en")
+  const models = await plugin.provider.models({}, { auth: await auth() })
+  assert.match(Reflect.get(models, Symbol.for("magpie.fellBackWhy")), /catalog or billing/)
+  const image = await send("/images/generations", {
+    model: "google/gemini-3-pro-image", prompt: "boat", resolution: "8K",
+  })
+  assert.equal(image.status, 400)
+  assert.equal((await image.json()).error.message, "Supported resolutions: 1K, 2K, 4K")
+  const invalid = await send("/videos", { model: video, prompt: "boat", seconds: 99 })
+  assert.match((await invalid.json()).error.message, /video duration/)
+  const { id } = await (await send("/videos", { model: video, prompt: "boat" })).json()
+  const failed = await (await send("/videos/" + id)).json()
+  assert.equal(failed.status, "failed")
+  assert.match(failed.error.message, /failed, was canceled, or expired/)
+  const cn = await setup([], "zh")
+  assert.match((await (await cn.send("/videos", { model: video })).json()).error.message, /视频提示词/)
 })

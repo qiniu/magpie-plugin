@@ -145,24 +145,24 @@ const sizes = new Map([
   ["2160x3840", ["9:16", "4k"]],
 ])
 
-function submission(body: Record<string, unknown>, route: Route, model: string) {
+function submission(body: Record<string, unknown>, route: Route, model: string, t: Relay["t"]) {
   const { family } = route
   const { prompt, input_reference: frame, last_frame: end, reference_images: refs, seconds, size } = body
-  if (typeof prompt !== "string" || !prompt.trim()) return problem("请填写视频提示词。")
-  if (frame !== undefined && !validImage(frame)) return problem("首帧图片无效。")
+  if (typeof prompt !== "string" || !prompt.trim()) return problem(t.videoPrompt)
+  if (frame !== undefined && !validImage(frame)) return problem(t.firstFrame)
   if (end !== undefined) {
-    if (!validImage(end)) return problem("尾帧图片无效。")
-    if (!frame || !route.endKey) return problem("此型号或输入方式不支持所选尾帧，请检查首尾帧设置。")
+    if (!validImage(end)) return problem(t.lastFrame)
+    if (!frame || !route.endKey) return problem(t.unsupportedFrame)
   }
-  if (refs !== undefined && (!Array.isArray(refs) || !refs.every(validImage))) return problem("参考图无效。")
-  if (frame && refs?.length) return problem("请分别使用首帧或参考图。")
+  if (refs !== undefined && (!Array.isArray(refs) || !refs.every(validImage))) return problem(t.invalidReference)
+  if (frame && refs?.length) return problem(t.mixedInputs)
   const images: string[] = refs ? [...refs] : []
   if (frame && !route.frame && route.references) images.push(frame)
   let action = images.length ? route.references : frame ? route.frame : route.text
-  if (!action) return problem("此模型不支持所选输入方式，请检查是否需要首帧或参考图。")
-  if (size !== undefined && typeof size !== "string") return problem("视频尺寸无效。")
+  if (!action) return problem(t.videoInput)
+  if (size !== undefined && typeof size !== "string") return problem(t.videoSize)
   if (seconds !== undefined && typeof seconds !== "number" && typeof seconds !== "string")
-    return problem("视频时长无效。")
+    return problem(t.duration)
   const duration =
     seconds === undefined ? (family === "veo" ? 8 : family === "seedance" ? 4 : 5) : Number(seconds)
   if (
@@ -173,41 +173,41 @@ function submission(body: Record<string, unknown>, route: Route, model: string) 
     ((model.startsWith("kling-v2-") || (model === "kling-video-o1" && !frame && !images.length)) &&
       ![5, 10].includes(duration))
   ) {
-    return problem("视频时长不在该模型支持的范围内。")
+    return problem(t.durationRange)
   }
   const [ratio, resolution] = sizes.get(String(size)) ?? [size]
   if (ratio !== undefined && !["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"].includes(String(ratio))) {
-    return problem("视频尺寸无效。")
+    return problem(t.videoSize)
   }
   if (
     (family === "minimax" || route.root === "kling/v4") &&
     [frame, end, ...images].some((value) => value?.startsWith("data:"))
   ) {
-    return problem("此型号需要公网图片 URL，不支持内嵌图片。")
+    return problem(t.publicImage)
   }
   if (resolution && family === "kling") {
     const standard = model !== "kling-v2-6" && (model !== "kling-v2-5-turbo" || !!frame)
     const ultra = model === "kling-v3" || model === "kling-v3-omni"
     if (resolution === "720p" && standard) action = action.replace("/pro/", "/standard/")
     else if (resolution === "4k" && ultra) action = action.replace("/pro/", "/4k/")
-    else if (resolution !== "1080p") return problem("所选可灵型号或输入方式不支持这一分辨率。")
+    else if (resolution !== "1080p") return problem(t.klingResolution)
   }
   if (resolution && family === "minimax") {
     const allowed = model.endsWith("-max") ? ["480p", "768p"] : ["768p", "2K"]
-    if (!allowed.includes(resolution)) return problem("此型号支持的分辨率为 " + allowed.join("、"))
+    if (!allowed.includes(resolution)) return problem(t.resolutions(allowed))
   }
   if (resolution === "2K" && family !== "minimax" && model !== "vidu/viduq4-preview")
-    return problem("此型号不支持 2K。")
+    return problem(t.no2K)
   if (resolution && model === "kling/kling-video-4.5-preview" && !["480p", "1080p"].includes(resolution))
-    return problem("可灵 4.5 Preview 仅支持 480p 或 1080p。")
-  if (resolution === "768p" && family !== "minimax") return problem("此型号不支持 768p。")
+    return problem(t.klingPreview)
+  if (resolution === "768p" && family !== "minimax") return problem(t.no768p)
   if (family === "magi") {
-    if (resolution && resolution !== "1080p") return problem("MAGI-2 仅支持 1080p。")
+    if (resolution && resolution !== "1080p") return problem(t.magiResolution)
     if (
       images.length > 10 ||
       (frame ? [frame] : images).some((url) => !url.startsWith("https://") || url.length > 8192)
     )
-      return problem("MAGI-2 需要最多 10 张公网 HTTPS 图片，每个链接不超过 8192 个字符。")
+      return problem(t.magiImages)
     const content: object[] = [{ type: "text", text: prompt }]
     for (const url of frame ? [frame] : images) {
       content.push({ type: "image_url", role: frame ? "first_frame" : "reference_image", image_url: { url } })
@@ -265,37 +265,38 @@ function jobId(model: string, id: string) {
 }
 
 export async function videoRequest(relay: Relay, req: Request) {
+  const { t } = relay
   const path = new URL(req.url).pathname
   if (req.method === "POST" && path === "/v1/videos") {
     const body = await req.json().catch(() => null)
     const model = body?.model
     const route = routes.get(model)
-    if (!route) return problem("不支持的视频模型。")
-    const job = submission(body, route, model)
+    if (!route) return problem(t.videoModel)
+    const job = submission(body, route, model, t)
     if (job instanceof Response) return job
     const res = await api(relay, job.path, job.params)
     if (!res.ok) return res
     const data = await res.json().catch(() => null)
     const id = route.family === "magi" ? data?.id : data?.request_id
-    if (!validId(id)) return problem("视频任务 ID 异常。", 502)
+    if (!validId(id)) return problem(t.videoId, 502)
     return Response.json({ id: jobId(model, id), model, object: "video", status: "queued" })
   }
   const match = /^\/v1\/videos\/([\w-]{1,160})\.([\w-]{1,200})(\/content)?$/.exec(path)
-  if (req.method !== "GET" || !match) return problem("无效的视频任务请求。")
+  if (req.method !== "GET" || !match) return problem(t.videoRequest)
   const [, encoded, id, content] = match
   const model = Buffer.from(encoded, "base64url").toString()
   const route = routes.get(model)
-  if (!route) return problem("未知的视频任务模型。")
+  if (!route) return problem(t.unknownModel)
   const native = route.family === "magi"
   const endpoint = native ? magi + "/" + id : `/queue/${route.root}/requests/${id}${content ? "" : "/status"}`
   const res = await api(relay, endpoint)
   if (!res.ok) return res
   const data = await res.json().catch(() => null)
   if ((native || !content) && (native ? data?.id : data?.request_id) !== id)
-    return problem("视频任务 ID 不匹配。", 502)
+    return problem(t.videoMismatch, 502)
   if (content) {
     const url = resultUrl(native ? data?.content?.video_url : data?.video?.url)
-    if (!url) return problem("视频下载地址未通过验证。请保留任务编号，避免重复生成。", 502)
+    if (!url) return problem(t.videoUrl, 502)
     return relay.request(url, { signal: relay.signal, redirect: "error" })
   }
   const video = { id: jobId(model, id), model, object: "video" }
@@ -317,9 +318,9 @@ export async function videoRequest(relay: Relay, req: Request) {
       return Response.json({
         ...video,
         status: "failed",
-        error: { message: "七牛云视频任务失败、取消或已过期。" },
+        error: { message: t.videoFailed },
       })
     default:
-      return problem("未知的视频任务状态。", 502)
+      return problem(t.unknownStatus, 502)
   }
 }

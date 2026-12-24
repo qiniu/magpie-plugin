@@ -6,10 +6,10 @@ import {
   ICON,
   MARKET_URL,
   PROVIDER,
-  PROVIDER_NAME,
   REQUEST_TIMEOUT_MS,
 } from "./constants.ts"
 import { imageProtocol, imageRequest } from "./image.ts"
+import { keyLabels, messagesFor } from "./messages.ts"
 import { isAllowedInferenceUrl, requestUrl } from "./security.ts"
 import type { AuthCredential, PluginFetch, PluginHooks, PluginInput, RuntimeModel } from "./types.ts"
 import { supportsVideo, videoRequest } from "./video.ts"
@@ -26,24 +26,25 @@ function createRequestSignal(signal?: AbortSignal | null): AbortSignal {
 }
 
 // Concurrent requests can finish in any order. The host cannot infer a partial failure from the last response.
-function fallback(current: Record<string, unknown>) {
+function fallback(current: Record<string, unknown>, reason: string) {
   return Object.defineProperties(
     { ...current },
     {
       [Symbol.for("magpie.fellBack")]: { value: true },
-      [Symbol.for("magpie.fellBackWhy")]: { value: "七牛云目录或账单暂时不可用，请稍后刷新。" },
+      [Symbol.for("magpie.fellBackWhy")]: { value: reason },
     },
   )
 }
 
-export function createPlugin(input: PluginInput = {}): PluginHooks {
+export function createPlugin(input: PluginInput = {}, locale?: unknown): PluginHooks {
+  const t = messagesFor(locale)
   const request: PluginFetch =
     input.fetch ?? ((url, init) => globalThis.fetch(url as RequestInfo | URL, init))
   return {
     async config(cfg) {
       cfg.provider ??= {}
       const provider = (cfg.provider[PROVIDER] ??= {})
-      provider.name ??= PROVIDER_NAME
+      provider.name ??= t.provider
       provider.npm ??= CHAT_SDK
       provider.api ??= BASE_URL
       provider.models ??= {}
@@ -56,25 +57,32 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
         ? [
             {
               type: "api",
-              label: "七牛云 API Key",
+              label: t.apiKey,
+              labels: keyLabels,
               prompts: [
-                { type: "password", key: "apiKey", message: "七牛云 API Key", validate: validationError },
+                {
+                  type: "password",
+                  key: "apiKey",
+                  message: t.apiKey,
+                  messages: keyLabels,
+                  validate: (key) => validationError(key, t),
+                },
               ],
               async authorize(inputs, { signal } = {}) {
                 const key = typeof inputs?.apiKey === "string" ? inputs.apiKey.trim() : ""
                 try {
-                  await readBill(request, key, signal)
+                  await readBill(request, key, t, signal)
                   return { type: "success", key }
                 } catch (error) {
                   signal?.throwIfAborted()
-                  return { type: "failed", error: accountMessage(error) }
+                  return { type: "failed", error: accountMessage(error, t) }
                 }
               },
             },
           ]
-        : [{ type: "api", label: "七牛云 API Key", placeholder: "sk-…" }],
+        : [{ type: "api", label: t.apiKey, placeholder: "sk-…" }],
       async usage(getAuth, _provider, { signal } = {}) {
-        return accountUsage(request, resolveApiKey(await getAuth()) ?? "", signal)
+        return accountUsage(request, resolveApiKey(await getAuth()) ?? "", t, signal)
       },
       async loader(getAuth) {
         const key = resolveApiKey(await getAuth())
@@ -84,13 +92,13 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
           apiKey: key,
           async fetch(input, init = {}) {
             const target = input instanceof Request ? input : requestUrl(input)
-            if (!isAllowedInferenceUrl(target)) throw new Error("拒绝向非七牛云推理地址发送 API Key")
+            if (!isAllowedInferenceUrl(target)) throw new Error(t.unsafeTarget)
             const path = new URL(requestUrl(target)).pathname
             const video = path === "/v1/videos" || path.startsWith("/v1/videos/")
             const image = path === "/v1/images/generations" || path === "/v1/images/edits"
             if (video || image) {
               const req = new Request(target, init)
-              const relay = { request, key, signal: req.signal }
+              const relay = { request, key, t, signal: req.signal }
               return video ? videoRequest(relay, req) : imageRequest(relay, req)
             }
             const headers = new Headers(
@@ -114,7 +122,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
         const current = provider.models ?? {}
         const key = resolveApiKey(auth)
         if (!key) return current
-        const invalid = validationError(key)
+        const invalid = validationError(key, t)
         if (invalid) throw Object.assign(new Error(invalid), { signIn: "expired" })
         const options = {
           method: "GET",
@@ -125,7 +133,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
           const [market, account, bill] = await Promise.allSettled([
             request(MARKET_URL, { ...options, headers: { accept: "application/json" } }),
             request(BASE_URL + "/models", { ...options, headers: { authorization: "Bearer " + key } }),
-            readBill(request, key, options.signal),
+            readBill(request, key, t, options.signal),
           ])
           signal?.throwIfAborted()
           // The public /models endpoint can succeed even for a revoked key.
@@ -134,10 +142,10 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
             bill.status === "rejected" && bill.reason instanceof AccountError ? bill.reason : undefined
           if (failure?.signIn === "expired") throw failure
           if (list?.status === 401)
-            throw Object.assign(new Error("七牛云密钥无效，请重新登录。"), { signIn: "expired" })
+            throw Object.assign(new Error(t.invalidKey), { signIn: "expired" })
           if (list?.status === 403 || failure?.forbidden) return {}
           if (bill.status === "rejected" || market.status === "rejected" || !market.value.ok || !list?.ok)
-            return fallback(current)
+            return fallback(current, t.fallback)
           const entries = catalogEntries(await market.value.json())
           const models = await list.json()
           if (
@@ -146,7 +154,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
             ) ||
             !Array.isArray(models?.data)
           )
-            return fallback(current)
+            return fallback(current, t.fallback)
           // /models reports service status for a subset of text models. It omits media entirely.
           const unavailable = new Set<string>()
           for (const item of models.data) {
@@ -168,7 +176,7 @@ export function createPlugin(input: PluginInput = {}): PluginHooks {
         } catch (error) {
           signal?.throwIfAborted()
           if (isRecord(error) && error.signIn === "expired") throw error
-          return fallback(current)
+          return fallback(current, t.fallback)
         }
       },
     },

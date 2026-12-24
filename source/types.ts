@@ -21,11 +21,13 @@ export interface LoadedAuth {
 export interface AuthMethod {
   type: "api"
   label: string
+  labels?: Record<string, string>
   placeholder?: string
   prompts?: {
     type: "password"
     key: string
     message: string
+    messages?: Record<string, string>
     validate: (key: unknown) => string | undefined
   }[]
   authorize?: (

@@ -32,7 +32,15 @@ magpie provider models qiniu
 magpie quota qiniu
 ```
 
-The first command lists models. The second shows usage and estimated charges for the current month. A new key may show **本月无账单记录** (“No billing records this month”). Signing in, refreshing the model list, and checking usage do not start inference jobs.
+The first command lists models. The second shows usage and estimated charges for the current month. A new key may show **No billing records this month**. Signing in, refreshing the model list, and checking usage do not start inference jobs.
+
+**Message language.** By default, the plugin displays errors and usage in Chinese when the host process uses a Chinese locale and in English otherwise. The Magpie window can use a different language. To force English, run the following command and refresh usage.
+
+```sh
+magpie plugin options github:qiniu/magpie-plugin '{"locale":"en"}'
+```
+
+Use `zh` for Chinese or `auto` to restore automatic selection. For a pinned version or local installation, replace the repository name with the exact entry from `magpie plugin list`. Errors passed through from upstream services and unrecognized billing units keep their original wording.
 
 ### 3. Select models
 

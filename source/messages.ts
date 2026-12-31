@@ -1,14 +1,27 @@
+import { readFileSync } from "node:fs"
+import { isAbsolute, join } from "node:path"
 import { PROVIDER_NAME } from "./constants.ts"
 
 export const keyLabels = { en: "Qiniu Cloud API key", zh: "七牛云 API Key" }
 
-// The host passes plugin options at startup. Usage windows and errors accept only plain strings.
-export function messagesFor(locale?: unknown) {
+// Magpie passes its settings directory, while OpenCode passes a project directory.
+function magpieLanguage(directory?: string) {
+  if (typeof directory !== "string" || !isAbsolute(directory)) return
+  try {
+    const lang = JSON.parse(readFileSync(join(directory, "settings.json"), "utf8"))?.lang
+    if (typeof lang === "string" && lang !== "system") return lang.trim()
+  } catch {
+    // Settings can be missing on first launch or incomplete during a save.
+  }
+}
+
+export function messagesFor(locale?: unknown, magpieDirectory?: string) {
   const selected = typeof locale === "string" ? locale.trim().toLowerCase() : ""
   const language =
     selected && selected !== "auto"
       ? selected
-      : process.env.LC_ALL ||
+      : magpieLanguage(magpieDirectory) ||
+        process.env.LC_ALL ||
         process.env.LC_MESSAGES ||
         process.env.LANG ||
         Intl.DateTimeFormat().resolvedOptions().locale

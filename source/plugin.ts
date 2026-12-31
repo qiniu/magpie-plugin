@@ -37,7 +37,7 @@ function fallback(current: Record<string, unknown>, reason: string) {
 }
 
 export function createPlugin(input: PluginInput = {}, locale?: unknown): PluginHooks {
-  const t = messagesFor(locale)
+  const t = messagesFor(locale, input.magpie ? input.directory : undefined)
   const request: PluginFetch =
     input.fetch ?? ((url, init) => globalThis.fetch(url as RequestInfo | URL, init))
   return {

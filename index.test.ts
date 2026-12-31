@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 
 import * as pluginModule from "./index.ts"
@@ -467,4 +469,47 @@ test("plugin locale overrides the process language and stays local to each insta
   assert.equal(automatic.auth.methods[0].label, "七牛云 API Key")
   const cn = await QiniuAuthPlugin({}, { locale: "zh-Hant" })
   assert.equal(cn.auth.methods[0].label, "七牛云 API Key")
+})
+
+test("Magpie provider and sign-in errors follow the UI language unless overridden", async (t) => {
+  const directory = fs.mkdtempSync(join(tmpdir(), "qiniu-locale-"))
+  const previous = process.env.LC_ALL
+  t.after(() => {
+    if (previous === undefined) delete process.env.LC_ALL
+    else process.env.LC_ALL = previous
+    fs.rmSync(directory, { recursive: true, force: true })
+  })
+  const settings = join(directory, "settings.json")
+  const input = { magpie: {}, directory, fetch: async () => json({}, 401) }
+  const providerName = async (locale?: string) => {
+    const plugin = await QiniuAuthPlugin(input, { locale })
+    const cfg: PluginConfig = {}
+    await plugin.config(cfg)
+    return cfg.provider?.qiniu?.name
+  }
+
+  process.env.LC_ALL = "en_US.UTF-8"
+  fs.writeFileSync(settings, '{"lang":"zh"}')
+  assert.equal(await providerName(), "七牛云")
+  assert.equal(await providerName("en"), "Qiniu Cloud")
+  const [method] = (await QiniuAuthPlugin(input)).auth.methods
+  assert.equal(method.prompts?.[0].validate("bad"), "请使用 sk- 开头的正式七牛云 API Key。")
+  assert.deepEqual(await method.authorize?.({ apiKey: "sk-rejected" }), {
+    type: "failed",
+    error: "七牛云密钥无效或已过期，请重新登录。",
+  })
+  fs.writeFileSync(settings, '{"lang":"zh-TW"}')
+  assert.equal(await providerName("auto"), "七牛云")
+  assert.equal((await QiniuAuthPlugin({ directory })).auth.methods[0].label, "Qiniu Cloud API key")
+
+  process.env.LC_ALL = "zh_CN.UTF-8"
+  fs.writeFileSync(settings, '{"lang":"en"}')
+  assert.equal(await providerName(), "Qiniu Cloud")
+  assert.equal(await providerName("zh"), "七牛云")
+  for (const content of ['{"lang":"system"}', '{"lang":42}', '{"lang":']) {
+    fs.writeFileSync(settings, content)
+    assert.equal(await providerName(), "七牛云")
+  }
+  fs.unlinkSync(settings)
+  assert.equal(await providerName(), "七牛云")
 })

@@ -2,6 +2,7 @@ export type PluginFetch = (input: unknown, init?: RequestInit) => Promise<Respon
 
 export interface PluginInput {
   magpie?: object
+  directory?: string
   fetch?: PluginFetch
 }
 

@@ -51,7 +51,7 @@ magpie quota qiniu
 
 The first command lists models. The second shows usage and estimated charges for the current month. A new key may show **No billing records this month**. Signing in, refreshing the model list, and checking usage do not start inference jobs.
 
-**Message language.** By default, the plugin displays errors and usage in Chinese when the host process uses a Chinese locale and in English otherwise. The Magpie window can use a different language. To force English, run the following command and refresh usage.
+**Message language.** When the plugin loads, the provider name, errors and usage follow Magpie’s UI language. Chinese interfaces use Chinese, and all others use English. The plugin uses the host process locale in OpenCode, when Magpie follows the system language, or when its settings are unavailable. Reload the plugin after changing languages. To force English, run the following command.
 
 ```sh
 magpie plugin options @qiniu/magpie-plugin '{"locale":"en"}'
